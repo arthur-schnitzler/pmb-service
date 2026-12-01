@@ -222,6 +222,16 @@ class GenericRelationForm(forms.ModelForm):
         lst_src_target = re.findall("[A-Z][^A-Z]*", self.relation_form.__name__)
         self.same_entity_class = lst_src_target[0] == lst_src_target[1]
         self.reverse_direction = False
+        # hide the entity the form is used on from the target dropdown
+        try:
+            exclude_pk = int(siteID) if self.same_entity_class else None
+        except (TypeError, ValueError):
+            exclude_pk = None
+        target_ac_url = reverse(
+            "apis:apis_entities:generic_entities_autocomplete",
+            args=[lst_src_target[1].lower()]
+            + ([exclude_pk] if exclude_pk else []),
+        )
         if self.same_entity_class:
             if instance and instance.id:
                 if getattr(
@@ -269,10 +279,7 @@ class GenericRelationForm(forms.ModelForm):
             self.fields["target"] = autocomplete.Select2ListCreateChoiceField(
                 label=lst_src_target[1],
                 widget=ListSelect2(
-                    url=reverse(
-                        "apis:apis_entities:generic_entities_autocomplete",
-                        args=[lst_src_target[1].lower()],
-                    ),
+                    url=target_ac_url,
                     attrs=attrs_target,
                 ),
                 validators=[validate_target_autocomplete],

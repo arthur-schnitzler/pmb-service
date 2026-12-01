@@ -169,6 +169,8 @@ def get_form_ajax(request):
     if ObjectID == "false" or ObjectID is None or ObjectID == "None":
         ObjectID = False
         form_dict = {"entity_type": entity_type_str}
+        if entity_type_v1.count() > 0:
+            form_dict["siteID"] = SiteID
     elif entity_type_v1.count() > 0:
         d = entity_type_v1[0].model_class().objects.get(pk=ObjectID)
         form_dict = {"instance": d, "siteID": SiteID, "entity_type": entity_type_str}

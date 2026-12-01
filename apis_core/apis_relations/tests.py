@@ -1,5 +1,6 @@
 from django.core.exceptions import ValidationError
 from django.test import TestCase
+from django.urls import reverse
 
 from apis_core.apis_entities.models import Person
 from apis_core.apis_relations.forms2 import (
@@ -596,3 +597,87 @@ class NormalizeInverseRelationsCommandTestCase(TestCase):
             f"{self.parent_type.pk} 'ist Elternteil von'",
             out,
         )
+
+
+class HideSiteEntityFromTargetTestCase(TestCase):
+    """The entity the relation form is opened on is hidden from the target
+    dropdown (see #585)."""
+
+    @classmethod
+    def setUpTestData(cls):
+        cls.site = Person.objects.create(name="Schnitzler", first_name="Arthur")
+        cls.other = Person.objects.create(name="Schnitzler", first_name="Olga")
+
+    def target_url(self, **kwargs):
+        form = GenericRelationForm(**kwargs)
+        return form.fields["target"].widget.url
+
+    def test_same_type_relation_excludes_site_entity(self):
+        url = self.target_url(
+            entity_type="person", relation_form="PersonPerson", siteID=self.site.pk
+        )
+        self.assertEqual(
+            url,
+            reverse(
+                "apis:apis_entities:generic_entities_autocomplete",
+                args=["person", self.site.pk],
+            ),
+        )
+
+    def test_same_type_relation_accepts_site_id_as_string(self):
+        url = self.target_url(
+            entity_type="person",
+            relation_form="PersonPerson",
+            siteID=str(self.site.pk),
+        )
+        self.assertTrue(url.endswith(f"/person/{self.site.pk}/"))
+
+    def test_without_site_id_no_exclusion(self):
+        for site_id in (None, "", "false"):
+            url = self.target_url(
+                entity_type="person", relation_form="PersonPerson", siteID=site_id
+            )
+            self.assertEqual(
+                url,
+                reverse(
+                    "apis:apis_entities:generic_entities_autocomplete",
+                    args=["person"],
+                ),
+            )
+
+    def test_different_type_relation_no_exclusion(self):
+        url = self.target_url(
+            entity_type="person", relation_form="PersonPlace", siteID=self.site.pk
+        )
+        self.assertEqual(
+            url,
+            reverse(
+                "apis:apis_entities:generic_entities_autocomplete", args=["place"]
+            ),
+        )
+
+    def test_edit_form_excludes_site_entity(self):
+        rel = PersonPerson.objects.create(
+            related_persona=self.site,
+            related_personb=self.other,
+            relation_type=PersonPersonRelation.objects.create(
+                name="kennt", name_reverse="kennt"
+            ),
+        )
+        url = self.target_url(
+            entity_type="person",
+            relation_form="PersonPerson",
+            instance=rel,
+            siteID=self.other.pk,
+        )
+        self.assertTrue(url.endswith(f"/person/{self.other.pk}/"))
+
+    def test_autocomplete_omits_excluded_entity(self):
+        url = reverse(
+            "apis:apis_entities:generic_entities_autocomplete",
+            args=["person", self.site.pk],
+        )
+        r = self.client.get(url, {"q": "Schnitzler"})
+        ids = [c.get("id") for c in r.json()["results"]]
+        self.assertIn(self.other.pk, ids)
+        self.assertNotIn(self.site.pk, ids)

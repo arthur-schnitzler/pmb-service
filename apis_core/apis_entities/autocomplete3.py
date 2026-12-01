@@ -132,14 +132,13 @@ class GenericEntitiesAutocomplete(autocomplete.Select2ListView):
         else:
             q = ""
             res = []
+        if ent_merge_pk and not isinstance(res, list):
+            res = res.exclude(pk=ent_merge_pk)
         test_db = True
         test_stanbol = False
         more = True
         if not db_include:
             for r in res[offset : offset + page_size]:
-                if int(r.pk) == int(ent_merge_pk):
-                    continue
-
                 f = {}
                 dataclass = ""
                 try:
