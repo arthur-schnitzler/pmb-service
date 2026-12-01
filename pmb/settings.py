@@ -392,6 +392,7 @@ DOMAIN_MAPPING = [
     ("burgtheater", "burgtheater", "#02305c"),
     ("operapolitics/spielplan-wiener-oper", "spielplan-oper", "#337ab7"),
     ("wien-wo-es-war", "wien-wo-es-war", "#734E25"),
+    ("kraus-vorleser", "kraus-vorleser", "#A56114"),
 ]
 
 # projects delivering a pmb_uris-in-use.csv, see `manage.py sync_uris_in_use`;
