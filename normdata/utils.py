@@ -14,7 +14,11 @@ from icecream import ic
 from pylobid.pylobid import PyLobidOrg, PyLobidPerson, PyLobidPlace, PyLobidWork
 
 from apis_core.apis_entities.models import Institution, Person, Place, Work
-from apis_core.apis_metainfo.models import Uri
+from apis_core.apis_metainfo.models import (
+    Uri,
+    get_json_with_retry,
+    pick_wikidata_statement_value,
+)
 from apis_core.apis_relations.models import InstitutionPlace, PersonPlace, PersonWork
 from apis_core.apis_vocabularies.models import (
     InstitutionPlaceRelation,
@@ -28,6 +32,70 @@ BIRTH_REL = settings.BIRTH_REL
 DEATH_REL = settings.DEATH_REL
 LOCATED_REL = settings.ORG_LOCATED_IN
 CREATED_REL = settings.AUTHOR_RELS
+
+# "mul" is the language-independent default label of a wikidata item
+WIKIDATA_LABEL_LANGUAGES = ("mul", "de", "en")
+WIKIDATA_LABELS_EP = (
+    "https://www.wikidata.org/w/api.php?action=wbgetentities"
+    "&ids={}&props=labels&format=json"
+)
+
+
+def pick_wikidata_label(labels):
+    """Returns the label to use from the "labels" of a wikidata item: the
+    language-independent ("mul") one, otherwise the German, otherwise the
+    English, otherwise any label. Returns an empty string if there is none."""
+    for lang in WIKIDATA_LABEL_LANGUAGES:
+        value = labels.get(lang, {}).get("value")
+        if value:
+            return value
+    for label in labels.values():
+        if label.get("value"):
+            return label["value"]
+    return ""
+
+
+def fetch_wikidata_labels(wikidata_ids):
+    """Returns {wikidata id: picked label} for the given wikidata ids, fetched
+    with one request."""
+    wikidata_ids = [x for x in wikidata_ids if x]
+    if not wikidata_ids:
+        return {}
+    data = get_json_with_retry(WIKIDATA_LABELS_EP.format("|".join(wikidata_ids)))
+    return {
+        key: pick_wikidata_label(value.get("labels", {}))
+        for key, value in data.get("entities", {}).items()
+    }
+
+
+def apply_preferred_labels(wd_entity):
+    """acdh_wikidata_pyutils uses the English label (or a random one), this sets
+    the label picked by pick_wikidata_label instead. For persons, the first and
+    last name (taken from the items of P735 and P734) are set the same way."""
+    attributes = wd_entity.entity.attributes
+    wd_entity.label = pick_wikidata_label(attributes.get("labels", {})) or (
+        wd_entity.label
+    )
+    if not isinstance(wd_entity, WikiDataPerson):
+        return wd_entity
+    claims = attributes.get("claims", {})
+    first_name_id, name_id = (
+        (pick_wikidata_statement_value(claims.get(prop, [])) or {}).get("id")
+        for prop in ("P735", "P734")
+    )
+    try:
+        labels = fetch_wikidata_labels([first_name_id, name_id])
+    except Exception as e:
+        # keep the names acdh_wikidata_pyutils found
+        ic(e)
+        return wd_entity
+    first_name = labels.get(first_name_id) or None
+    name = labels.get(name_id) or wd_entity.label
+    if first_name and name.startswith(f"{first_name} "):
+        name = name[len(first_name) + 1 :]
+    wd_entity.first_name = first_name
+    wd_entity.name = name
+    return wd_entity
 
 
 def get_uri_domain(uri):
@@ -137,6 +205,7 @@ def get_or_create_place_from_wikidata(uri):
         return entity
     except ObjectDoesNotExist:
         wd_entity = WikiDataPlace(uri)
+        apply_preferred_labels(wd_entity)
         try:
             entity = Uri.objects.get(uri=wd_entity.geonames_uri).entity
             entity = Place.objects.get(id=entity.id)
@@ -246,6 +315,7 @@ def get_or_create_person_from_wikidata(uri):
         return entity
     except ObjectDoesNotExist:
         wd_entity = WikiDataPerson(uri)
+        apply_preferred_labels(wd_entity)
         try:
             entity = Uri.objects.get(uri=wd_entity.gnd_uri).entity
             entity = Person.objects.get(id=entity.id)
@@ -369,6 +439,7 @@ def get_or_create_work_from_wikidata(uri):
         return entity
     except ObjectDoesNotExist:
         wd_entity = WikiDataEntity(uri)
+        apply_preferred_labels(wd_entity)
         if wd_entity.gnd_uri:
             try:
                 entity = Uri.objects.get(uri=wd_entity.gnd_uri).entity
@@ -403,6 +474,7 @@ def get_or_create_org_from_wikidata(uri):
         return entity
     except ObjectDoesNotExist:
         wd_entity = WikiDataOrg(uri)
+        apply_preferred_labels(wd_entity)
         try:
             entity = Uri.objects.get(uri=wd_entity.gnd_uri).entity
             entity = Institution.objects.get(id=entity.id)

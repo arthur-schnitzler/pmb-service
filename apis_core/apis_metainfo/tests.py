@@ -173,6 +173,15 @@ class WikidataImageRankTestCase(SimpleTestCase):
         get.return_value = mock.Mock(status_code=200, json=lambda: {"claims": {}})
         self.assertEqual(fetch_image("Q1"), "")
 
+    @mock.patch("apis_core.apis_metainfo.models.requests.get")
+    def test_fetch_image_does_not_pretend_to_be_a_browser(self, get):
+        # Wikimedia answers generic browser User-Agents with 429
+        get.return_value = mock.Mock(status_code=200, json=lambda: {"claims": {}})
+        fetch_image("Q1")
+        user_agent = get.call_args.kwargs["headers"]["User-Agent"]
+        self.assertNotIn("Mozilla", user_agent)
+        self.assertIn("pmb", user_agent.lower())
+
     @mock.patch("apis_core.apis_metainfo.models.time.sleep")
     @mock.patch("apis_core.apis_metainfo.models.requests.get")
     def test_fetch_image_retries_on_too_many_requests(self, get, sleep):

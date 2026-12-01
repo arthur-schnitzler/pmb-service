@@ -1,6 +1,6 @@
 from unittest import mock
 
-from acdh_wikidata_pyutils import WikiDataPlace
+from acdh_wikidata_pyutils import WikiDataPerson, WikiDataPlace
 from AcdhArcheAssets.uri_norm_rules import get_normalized_uri
 from django.test import TestCase
 from pylobid.pylobid import PyLobidPerson
@@ -8,6 +8,7 @@ from pylobid.pylobid import PyLobidPerson
 from apis_core.apis_entities.models import Institution, Person, Place
 from apis_core.apis_metainfo.models import Uri
 from normdata.utils import (
+    apply_preferred_labels,
     fetch_image_safely,
     get_gender_from_pylobid,
     get_or_create_org_from_wikidata,
@@ -16,6 +17,7 @@ from normdata.utils import (
     get_or_create_place_from_gnd,
     get_or_create_place_from_wikidata,
     import_from_normdata,
+    pick_wikidata_label,
 )
 
 GEONAMES_URL = "https://www.geonames.org/2461464/graret-oum-sedra.html"
@@ -67,7 +69,7 @@ class NormdataTestCase(TestCase):
     def test_005_get_or_create_org_from_wikidata(self):
         entity = get_or_create_org_from_wikidata("https://www.wikidata.org/wiki/Q7191")
         entity = get_or_create_org_from_wikidata("https://www.wikidata.org/wiki/Q7191")
-        self.assertEqual(entity.name, "Nobel Prize")
+        self.assertEqual(entity.name, "Nobelpreis")
 
     def test_006_import_from_normdata(self):
         entity = import_from_normdata(
@@ -148,3 +150,77 @@ class FetchImageSafelyTestCase(TestCase):
         entity = mock.Mock()
         entity.fetch_image.side_effect = ConnectionError("commons down")
         fetch_image_safely(entity)
+
+
+def labels(**kwargs):
+    return {lang: {"language": lang, "value": value} for lang, value in kwargs.items()}
+
+
+class PickWikidataLabelTestCase(TestCase):
+    def test_order(self):
+        all_labels = labels(fr="Vienne", en="Vienna", de="Wien", mul="Wien (mul)")
+        self.assertEqual(pick_wikidata_label(all_labels), "Wien (mul)")
+        del all_labels["mul"]
+        self.assertEqual(pick_wikidata_label(all_labels), "Wien")
+        del all_labels["de"]
+        self.assertEqual(pick_wikidata_label(all_labels), "Vienna")
+        del all_labels["en"]
+        self.assertEqual(pick_wikidata_label(all_labels), "Vienne")
+        self.assertEqual(pick_wikidata_label({}), "")
+
+
+def statement(item_id, rank="normal"):
+    return {
+        "rank": rank,
+        "mainsnak": {"datavalue": {"value": {"id": item_id}}},
+    }
+
+
+class ApplyPreferredLabelsTestCase(TestCase):
+    def wd_entity(self, cls, attributes):
+        wd_entity = mock.Mock(spec=cls)
+        wd_entity.label = "english label"
+        wd_entity.entity = mock.Mock(attributes=attributes)
+        return wd_entity
+
+    def test_place(self):
+        wd_entity = self.wd_entity(
+            WikiDataPlace, {"labels": labels(en="Vienna", de="Wien")}
+        )
+        apply_preferred_labels(wd_entity)
+        self.assertEqual(wd_entity.label, "Wien")
+
+    def test_person(self):
+        wd_entity = self.wd_entity(
+            WikiDataPerson,
+            {
+                "labels": labels(en="Joseph Roth", de="Joseph Roth"),
+                "claims": {
+                    "P735": [statement("Q1", "deprecated"), statement("Q2")],
+                    "P734": [statement("Q3"), statement("Q4", "preferred")],
+                },
+            },
+        )
+        with mock.patch(
+            "normdata.utils.get_json_with_retry",
+            return_value={
+                "entities": {
+                    "Q2": {"labels": labels(en="Joseph", de="Josef")},
+                    "Q4": {"labels": labels(en="Roth", mul="Roth")},
+                }
+            },
+        ) as fetch:
+            apply_preferred_labels(wd_entity)
+        self.assertIn("ids=Q2|Q4", fetch.call_args.args[0])
+        self.assertEqual(wd_entity.first_name, "Josef")
+        self.assertEqual(wd_entity.name, "Roth")
+
+    def test_person_without_name_items(self):
+        wd_entity = self.wd_entity(
+            WikiDataPerson, {"labels": labels(en="Homer", de="Homer"), "claims": {}}
+        )
+        with mock.patch("normdata.utils.get_json_with_retry") as fetch:
+            apply_preferred_labels(wd_entity)
+        fetch.assert_not_called()
+        self.assertIsNone(wd_entity.first_name)
+        self.assertEqual(wd_entity.name, "Homer")

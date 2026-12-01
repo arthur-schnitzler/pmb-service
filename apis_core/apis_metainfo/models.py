@@ -8,7 +8,6 @@ from zoneinfo import ZoneInfo
 
 import requests
 from acdh_wikidata_pyutils import (
-    DEFAULT_REQUEST_HEADERS,
     IMG_EP,
     JSON_API_STUB,
     URL_STUB,
@@ -60,30 +59,49 @@ WIKIMEDIA_ORIGINAL_PATTERN = re.compile(
 )
 WIKIMEDIA_THUMB_WIDTH = 250
 
+# Wikimedia answers requests with a generic browser User-Agent (as the one
+# shipped by acdh_wikidata_pyutils) with 429 "too many requests". Its policy
+# (https://foundation.wikimedia.org/wiki/Policy:User-Agent_policy) asks for a
+# User-Agent naming the client and a way to contact its operators.
+WIKIMEDIA_REQUEST_HEADERS = {
+    "User-Agent": getattr(
+        settings,
+        "WIKIMEDIA_USER_AGENT",
+        "PMB/1.0 (https://pmb.acdh.oeaw.ac.at/) python-requests",
+    )
+}
 
-def pick_wikidata_image_name(claims):
-    """Returns the file name of the image to use from the P18 statements of a
-    wikidata item: the first one with rank "preferred", otherwise the first one
-    that is not "deprecated". Returns None if there is no such statement."""
+
+def pick_wikidata_statement_value(claims):
+    """Returns the value of the statement to use from a list of wikidata
+    statements of one property: the first one with rank "preferred", otherwise
+    the first one that is not "deprecated". Returns None if there is no such
+    statement."""
     candidates = []
     for statement in claims:
         if statement.get("rank") == "deprecated":
             continue
         try:
-            name = statement["mainsnak"]["datavalue"]["value"]
+            value = statement["mainsnak"]["datavalue"]["value"]
         except KeyError:
             continue
-        candidates.append((statement.get("rank") != "preferred", name))
+        candidates.append((statement.get("rank") != "preferred", value))
     if not candidates:
         return None
     return min(candidates, key=lambda x: x[0])[1]
+
+
+def pick_wikidata_image_name(claims):
+    """Returns the file name of the image to use from the P18 statements of a
+    wikidata item (see pick_wikidata_statement_value)."""
+    return pick_wikidata_statement_value(claims)
 
 
 def get_json_with_retry(url, attempts=3):
     """GETs a JSON document, waits and retries if Wikidata/Commons answer with
     "too many requests" or a server error, raises for any other bad status."""
     for attempt in range(attempts):
-        r = requests.get(url, headers=DEFAULT_REQUEST_HEADERS, timeout=30)
+        r = requests.get(url, headers=WIKIMEDIA_REQUEST_HEADERS, timeout=30)
         if r.status_code in (429, 500, 502, 503, 504) and attempt < attempts - 1:
             time.sleep(min(int(r.headers.get("Retry-After", 2 ** (attempt + 1))), 30))
             continue
