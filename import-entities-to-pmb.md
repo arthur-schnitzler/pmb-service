@@ -82,9 +82,9 @@ Damit Verweise auf neu importierte Entitäten aufgelöst werden können, werden 
 
 1. Orte
 2. Personen (Verweise auf Orte in `birth_place`, `death_place`)
-3. Institutionen
-4. Ereignisse
-5. Werke (Verweise auf Personen in `created_by`)
+3. Werke (Verweise auf Personen in `created_by`)
+4. Institutionen
+5. Ereignisse
 
 Eine Entität, die erst in derselben Lieferung angelegt wird, kann über ihre `domain_uri` angesprochen werden: Ein Werk verweist dann in `created_by` auf die `domain_uri` der Person aus der Personen-Datei.
 
