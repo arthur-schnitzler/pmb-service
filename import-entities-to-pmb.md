@@ -12,6 +12,16 @@ Diese Datei legt fest, wie CSV-Dateien aufgebaut sein müssen, damit sie automat
 
 Eine CSV-Datei enthält immer nur Entitäten **eines** Typs.
 
+Vorlagen zum Ausfüllen liegen in [import-templates/](import-templates/): [persons.csv](import-templates/persons.csv), [places.csv](import-templates/places.csv), [works.csv](import-templates/works.csv), [institutions.csv](import-templates/institutions.csv), [events.csv](import-templates/events.csv). Jede enthält alle Spalten des Typs und eine Beispielzeile, die vor dem Ausfüllen gelöscht wird.
+
+### Bearbeiten in Google Sheets
+
+Google Sheets wandelt Werte beim Import und bei der Eingabe automatisch um: `88:50` wird zur Uhrzeit 88:50:00, `1862-05-15` zu einem Datum, `48.20849` je nach Spracheinstellung zu einer Zahl mit Komma. Beim Export als CSV stehen dann falsche Werte in der Datei. Deshalb:
+
+1. Die CSV über *Datei → Importieren → Hochladen* in eine leere Tabelle laden, nicht durch Doppelklick in Google Drive öffnen, und im Import-Dialog die **Umwandlung von Text in Zahlen, Datumsangaben und Formeln ausschalten**.
+2. Danach alle Spalten markieren und als **Nur Text** formatieren (*Format → Zahl → Nur Text*). Dann bleiben auch neu eingegebene Werte unverändert.
+3. Für den Import in die PMB über *Datei → Herunterladen → Kommagetrennte Werte (.csv)* exportieren.
+
 ## 1. Allgemeine Regeln
 
 - **Kodierung:** UTF-8 ohne BOM. Texte werden beim Import in Unicode-NFC normalisiert.

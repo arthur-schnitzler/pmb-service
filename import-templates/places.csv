@@ -1,0 +1,2 @@
+domain,domain_uri,pmb_id,name,kind,lat,lng,start_date_written,end_date_written,uris,person,place,work,institution,event,label_ort_namensvariante,label_ort_früherer_name,collection,notes,references,img_url
+wienerschnitzler,,,Wien,Besiedelter Ort (A.BSO),48.20849,16.37208,,,https://www.geonames.org/2761369|https://www.wikidata.org/entity/Q1741,,,,,,Vienna|Wean,Vindobona,,,,
