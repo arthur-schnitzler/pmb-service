@@ -17,7 +17,7 @@ Eine CSV-Datei enthält immer nur Entitäten **eines** Typs.
 - **Kodierung:** UTF-8 ohne BOM. Texte werden beim Import in Unicode-NFC normalisiert.
 - **Feldtrenner:** Komma (`,`).
 - **Textbegrenzer:** doppeltes Anführungszeichen (`"`). Ein Anführungszeichen im Wert wird verdoppelt (`""`).
-- **Kopfzeile:** Die erste Zeile enthält die Spaltennamen genau so, wie sie unten stehen (Kleinschreibung, Unterstrich). Die Reihenfolge der Spalten ist beliebig. Optionale Spalten dürfen fehlen.
+- **Kopfzeile:** Die erste Zeile enthält die Spaltennamen genau so, wie sie unten stehen. Alle Spaltennamen sind klein geschrieben und enthalten keine Leerzeichen; Wörter sind durch `_` oder `-` verbunden. Die Reihenfolge der Spalten ist beliebig. Optionale Spalten dürfen fehlen.
 - **Mehrere Werte in einer Zelle:** werden mit `|` getrennt, z. B. `Schriftsteller/Schriftstellerin|Arzt/Ärztin`. Leerzeichen vor und nach `|` werden entfernt. Ein `|` darf deshalb in keinem Wert selbst vorkommen.
 - **Leere Zelle:** Es gibt keinen Wert. Bei einer Aktualisierung (siehe `pmb_id`) bleibt der bestehende Wert dann unverändert.
 - **Eine Zeile = eine Entität.**
@@ -33,7 +33,8 @@ Eine CSV-Datei enthält immer nur Entitäten **eines** Typs.
 | `uris`               | nein    | ja              | Normdaten-URIs (GND, Wikidata, GeoNames, ÖBL …). Die Domain jeder URI wird aus ihrer Adresse bestimmt. |
 | `start_date_written` | nein    | nein            | Anfangsdatum (Person: Geburt; Ort/Institution: Gründung; Ereignis: Beginn; Werk: Entstehung bzw. Erscheinen). Formate siehe Abschnitt 5. |
 | `end_date_written`   | nein    | nein            | Enddatum (Person: Tod; Institution: Auflösung; Ereignis: Ende). |
-| `label:<Labeltyp>`   | nein    | ja              | Weitere Namen. Für jeden Labeltyp eine eigene Spalte, z. B. `label:Person_Pseudonym`. Erlaubt sind nur die Labeltypen mit dem Präfix des Entitätstyps (siehe Vorlagen). |
+| `label_<labeltyp>`   | nein    | ja              | Weitere Namen. Für jeden Labeltyp eine eigene Spalte: `label_` und der Name des Labeltyps in Kleinbuchstaben, z. B. `label_person_pseudonym` für den Labeltyp `Person_Pseudonym`. Erlaubt sind nur die Labeltypen mit dem Präfix des Entitätstyps (siehe Vorlagen). |
+| Beziehungsspalten    | nein    | je nach Spalte  | Verweise auf andere Entitäten, z. B. `place-of-birth_88`. Siehe „Beziehungen zu anderen Entitäten“. |
 | `collection`         | nein    | ja              | Namen weiterer Sammlungen, denen die Entität zugeordnet wird. Die Sammlung des Projekts ergibt sich bereits aus `domain`. |
 | `notes`              | nein    | nein            | Anmerkungen. |
 | `references`         | nein    | nein            | Literatur und Quellenangaben. |
@@ -49,9 +50,26 @@ Bevor eine neue Entität angelegt wird, wird in dieser Reihenfolge gesucht:
 
 Zeigen zwei URIs einer Zeile auf zwei verschiedene PMB-Entitäten, wird die Zeile nicht importiert, sondern im Fehlerbericht ausgegeben.
 
-### Verweise auf andere Entitäten (Beziehungen)
+### Beziehungen zu anderen Entitäten
 
-Einige Spalten legen eine Beziehung zu einer anderen Entität an: `birth_place` und `death_place` bei Personen, `created_by` bei Werken. In diesen Spalten steht keine Bezeichnung, denn Namen sind nicht eindeutig. Stattdessen steht dort ein Verweis in einer dieser Formen:
+Beziehungsspalten heißen `<bezeichnung>_<id>`. Die Zahl nach dem letzten `_` ist die ID des Beziehungstyps in der PMB; nur sie ist für den Import maßgeblich. Wird ein Beziehungstyp in der PMB umbenannt, bleibt der Spaltenname gleich. Erlaubt sind diese Spalten:
+
+| Zeile       | Spalte                        | verweist auf | Beziehungstyp (ID)                                                     | Mehrfach | Datum der Beziehung |
+|-------------|-------------------------------|--------------|------------------------------------------------------------------------|----------|---------------------|
+| Person      | `place-of-birth_88`           | Ort          | „geboren in“ (88)                                                      | nein     | `start_date_written` der Person |
+| Person      | `place-of-death_89`           | Ort          | „gestorben in“ (89)                                                    | nein     | `end_date_written` der Person |
+| Werk        | `created-by_1049`             | Person       | „hat geschaffen“ / „geschaffen von“ (1049)                             | ja       | Datum des Werks |
+| Werk        | `created-by_text_5070`        | Person       | „hat geschaffen (Textgrundlage) von“ / „wurde geschaffen (Textgrundlage) von“ (5070) | ja | Datum des Werks |
+| Werk        | `created-by_sound_1217`       | Person       | „hat geschaffen (Vertonung)“ / „wurde geschaffen (Vertonung) von“ (1217) | ja     | Datum des Werks |
+| Institution | `located_in_970`              | Ort          | „angesiedelt in“ (970)                                                 | ja       | keines |
+| Ereignis    | `contributors_1256`           | Person       | „mitwirkend“ / „hat mitwirkend“ (1256)                                 | ja       | Datum des Ereignisses |
+| Ereignis    | `performance-of_1201`         | Werk         | „ist Aufführung von“ / „wurde aufgeführt bei“ (1201)                   | ja       | Datum des Ereignisses |
+| Ereignis    | `place-of-performance_1202`   | Ort          | „Veranstaltungsort von“ / „veranstaltet in“ (1202)                     | ja       | Datum des Ereignisses |
+| Ereignis    | `performing_institution_1351` | Institution  | „veranstaltet“ / „veranstaltet von“ (1351)                             | ja       | Datum des Ereignisses |
+
+„Datum des Werks“ bzw. „Datum des Ereignisses“ heißt: `start_date_written` und `end_date_written` der Zeile werden für die Beziehung übernommen.
+
+In Beziehungsspalten steht keine Bezeichnung, denn Namen sind nicht eindeutig. Stattdessen steht dort ein Verweis in einer dieser Formen:
 
 | Form                       | Beispiel |
 |----------------------------|----------|
@@ -62,17 +80,9 @@ Einige Spalten legen eine Beziehung zu einer anderen Entität an: `birth_place` 
 
 Der Verweis wird so aufgelöst:
 
-1. Ist es eine PMB-ID oder eine URI, die schon in der PMB gespeichert ist, wird die zugehörige Entität verwendet. Sie muss den passenden Typ haben (Ort bzw. Person).
+1. Ist es eine PMB-ID oder eine URI, die schon in der PMB gespeichert ist, wird die zugehörige Entität verwendet. Sie muss den Typ haben, den die Spalte verlangt (Spalte „verweist auf“).
 2. Ist es eine GND-, Wikidata- oder GeoNames-URI, die noch nicht in der PMB gespeichert ist, wird die Entität aus den Normdaten neu angelegt.
 3. Sonst kann der Verweis nicht aufgelöst werden. Die Entität der Zeile wird trotzdem importiert, nur die Beziehung fehlt, und der Verweis wird im Fehlerbericht ausgegeben.
-
-Die Beziehungstypen sind nicht frei wählbar. Der Import verwendet die Typen, die in [pmb/settings.py](pmb/settings.py) festgelegt sind:
-
-| Spalte        | Beziehung                     | Beziehungstyp (Einstellung, ID)   | Datum der Beziehung |
-|---------------|-------------------------------|-----------------------------------|---------------------|
-| `birth_place` | Person – Ort                  | „geboren in“ (`BIRTH_REL`, 88)    | `start_date_written` der Person |
-| `death_place` | Person – Ort                  | „gestorben in“ (`DEATH_REL`, 89)  | `end_date_written` der Person |
-| `created_by`  | Person – Werk                 | „hat geschaffen“ / „geschaffen von“ (`AUTHOR_RELS`, 1049) | `start_date_written` und `end_date_written` des Werks |
 
 Bestehende Beziehungen werden nie gelöscht oder ersetzt. Gibt es schon eine Beziehung desselben Typs zwischen denselben zwei Entitäten, wird keine zweite angelegt. Hat eine Person schon einen anderen Geburts- oder Sterbeort, wird der neue zusätzlich angelegt und im Fehlerbericht als Warnung ausgegeben.
 
@@ -81,12 +91,12 @@ Bestehende Beziehungen werden nie gelöscht oder ersetzt. Gibt es schon eine Bez
 Damit Verweise auf neu importierte Entitäten aufgelöst werden können, werden die Dateien in dieser Reihenfolge importiert:
 
 1. Orte
-2. Personen (Verweise auf Orte in `birth_place`, `death_place`)
-3. Werke (Verweise auf Personen in `created_by`)
-4. Institutionen
-5. Ereignisse
+2. Personen (verweisen auf Orte)
+3. Werke (verweisen auf Personen)
+4. Institutionen (verweisen auf Orte)
+5. Ereignisse (verweisen auf Personen, Werke, Orte und Institutionen)
 
-Eine Entität, die erst in derselben Lieferung angelegt wird, kann über ihre `domain_uri` angesprochen werden: Ein Werk verweist dann in `created_by` auf die `domain_uri` der Person aus der Personen-Datei.
+Eine Entität, die erst in derselben Lieferung angelegt wird, kann über ihre `domain_uri` angesprochen werden: Ein Werk verweist dann in `created-by_1049` auf die `domain_uri` der Person aus der Personen-Datei.
 
 ### Vokabulare
 
@@ -105,24 +115,24 @@ In den Spalten `profession`, `title` und `kind` muss der Wert genau einem Eintra
 | `title`                | nein    | ja       | Titel (Vokabular *Title*, z. B. `Baron/Baronin`) |
 | `start_date_written`   | nein    | nein     | Geburtsdatum |
 | `end_date_written`     | nein    | nein     | Sterbedatum |
-| `birth_place`          | nein    | nein     | Geburtsort als Verweis auf einen Ort; legt die Beziehung „geboren in“ an |
-| `death_place`          | nein    | nein     | Sterbeort als Verweis auf einen Ort; legt die Beziehung „gestorben in“ an |
+| `place-of-birth_88`    | nein    | nein     | Geburtsort (Verweis auf einen Ort): „geboren in“ |
+| `place-of-death_89`    | nein    | nein     | Sterbeort (Verweis auf einen Ort): „gestorben in“ |
 
 ¹ Mindestens eines der beiden Felder `name` oder `first_name` muss ausgefüllt sein.
 
-Labeltypen: `label:Person_Namensvariante_Nachname`, `label:Person_Namensvariante_Vorname`, `label:Person_Geburtsname_Nachname`, `label:Person_Geburtsname-Vorname`, `label:Person_Ehename_Nachname`, `label:Person_Pseudonym`, `label:Person_Rufname`, `label:Person_Adoptierter-Nachname`, `label:Person_Geschieden`, `label:Person_Verwitwet`
+Labeltypen: `label_person_namensvariante_nachname`, `label_person_namensvariante_vorname`, `label_person_geburtsname_nachname`, `label_person_geburtsname-vorname`, `label_person_ehename_nachname`, `label_person_pseudonym`, `label_person_rufname`, `label_person_adoptierter-nachname`, `label_person_geschieden`, `label_person_verwitwet`
 
 Kopfzeile:
 
 ```csv
-domain,domain_uri,pmb_id,name,first_name,gender,profession,title,start_date_written,end_date_written,birth_place,death_place,uris,label:Person_Pseudonym,label:Person_Geburtsname_Nachname,collection,notes,references,img_url
+domain,domain_uri,pmb_id,name,first_name,gender,profession,title,start_date_written,end_date_written,place-of-birth_88,place-of-death_89,uris,label_person_pseudonym,label_person_geburtsname_nachname,collection,notes,references,img_url
 ```
 
-Beispiel:
+Beispiel (Geburts- und Sterbeort Wien, einmal über die PMB-ID, einmal über GeoNames):
 
 ```csv
-domain,domain_uri,pmb_id,name,first_name,gender,profession,title,start_date_written,end_date_written,birth_place,death_place,uris,label:Person_Pseudonym,label:Person_Geburtsname_Nachname,collection,notes,references,img_url
-schnitzler-briefe,https://schnitzler-briefe.acdh.oeaw.ac.at/pmb2121.html,2121,Schnitzler,Arthur,male,Schriftsteller/Schriftstellerin|Arzt/Ärztin,,1862-05-15,1931-10-21,https://www.geonames.org/2761369,https://www.geonames.org/2761369,https://d-nb.info/gnd/118609807|https://www.wikidata.org/entity/Q44331,Anatol,,,,,
+domain,domain_uri,pmb_id,name,first_name,gender,profession,title,start_date_written,end_date_written,place-of-birth_88,place-of-death_89,uris,label_person_pseudonym,label_person_geburtsname_nachname,collection,notes,references,img_url
+schnitzler-briefe,https://schnitzler-briefe.acdh.oeaw.ac.at/pmb2121.html,2121,Schnitzler,Arthur,male,Schriftsteller/Schriftstellerin|Arzt/Ärztin,,1862-05-15,1931-10-21,50,https://www.geonames.org/2761369,https://d-nb.info/gnd/118609807|https://www.wikidata.org/entity/Q44331,Anatol,,,,,
 ```
 
 ### 3.2 Ort
@@ -138,18 +148,20 @@ schnitzler-briefe,https://schnitzler-briefe.acdh.oeaw.ac.at/pmb2121.html,2121,Sc
 
 `lat` und `lng` werden nur gemeinsam gespeichert. Fehlt einer der beiden Werte oder liegt er außerhalb des Bereichs, bleiben beide leer.
 
-Labeltypen: `label:Ort_Namensvariante`, `label:Ort_Früherer_Name`
+Beziehungsspalten: keine.
+
+Labeltypen: `label_ort_namensvariante`, `label_ort_früherer_name`
 
 Kopfzeile:
 
 ```csv
-domain,domain_uri,pmb_id,name,kind,lat,lng,start_date_written,end_date_written,uris,label:Ort_Namensvariante,label:Ort_Früherer_Name,collection,notes,references,img_url
+domain,domain_uri,pmb_id,name,kind,lat,lng,start_date_written,end_date_written,uris,label_ort_namensvariante,label_ort_früherer_name,collection,notes,references,img_url
 ```
 
 Beispiel:
 
 ```csv
-domain,domain_uri,pmb_id,name,kind,lat,lng,start_date_written,end_date_written,uris,label:Ort_Namensvariante,label:Ort_Früherer_Name,collection,notes,references,img_url
+domain,domain_uri,pmb_id,name,kind,lat,lng,start_date_written,end_date_written,uris,label_ort_namensvariante,label_ort_früherer_name,collection,notes,references,img_url
 wienerschnitzler,,,Wien,Besiedelter Ort (A.BSO),48.20849,16.37208,,,https://www.geonames.org/2761369|https://www.wikidata.org/entity/Q1741,Vienna|Wean,Vindobona,,,,
 ```
 
@@ -161,20 +173,21 @@ wienerschnitzler,,,Wien,Besiedelter Ort (A.BSO),48.20849,16.37208,,,https://www.
 | `kind`               | nein    | nein     | Institutionstyp (Vokabular *InstitutionType*, z. B. `Verlag`, `Zeitschriftenredaktion`) |
 | `start_date_written` | nein    | nein     | Gründung |
 | `end_date_written`   | nein    | nein     | Auflösung |
+| `located_in_970`     | nein    | ja       | Sitz (Verweise auf Orte): „angesiedelt in“ |
 
-Labeltypen: `label:Institution_Namensvariante`
+Labeltypen: `label_institution_namensvariante`
 
 Kopfzeile:
 
 ```csv
-domain,domain_uri,pmb_id,name,kind,start_date_written,end_date_written,uris,label:Institution_Namensvariante,collection,notes,references,img_url
+domain,domain_uri,pmb_id,name,kind,start_date_written,end_date_written,located_in_970,uris,label_institution_namensvariante,collection,notes,references,img_url
 ```
 
-Beispiel:
+Beispiel (Sitz Berlin über GeoNames):
 
 ```csv
-domain,domain_uri,pmb_id,name,kind,start_date_written,end_date_written,uris,label:Institution_Namensvariante,collection,notes,references,img_url
-schnitzler-fischer,,,S. Fischer Verlag,Verlag,1886,,https://d-nb.info/gnd/2024794-1,S. Fischer|Fischer Verlag,,,,
+domain,domain_uri,pmb_id,name,kind,start_date_written,end_date_written,located_in_970,uris,label_institution_namensvariante,collection,notes,references,img_url
+schnitzler-fischer,,,S. Fischer Verlag,Verlag,1886,,https://www.geonames.org/2950159,https://d-nb.info/gnd/43325-1,S. Fischer|Fischer Verlag,,,,
 ```
 
 ### 3.4 Ereignis
@@ -185,20 +198,24 @@ schnitzler-fischer,,,S. Fischer Verlag,Verlag,1886,,https://d-nb.info/gnd/202479
 | `kind`               | nein    | nein     | Ereignistyp (Vokabular *EventType*, z. B. `Uraufführung`, `Vorlesung`, `Konzert`) |
 | `start_date_written` | nein    | nein     | Beginn |
 | `end_date_written`   | nein    | nein     | Ende (bei eintägigen Ereignissen leer lassen) |
+| `contributors_1256`  | nein    | ja       | Mitwirkende (Verweise auf Personen): „mitwirkend“ |
+| `performance-of_1201` | nein   | ja       | aufgeführte Werke (Verweise auf Werke): „ist Aufführung von“ |
+| `place-of-performance_1202` | nein | ja   | Veranstaltungsorte (Verweise auf Orte): „Veranstaltungsort von“ |
+| `performing_institution_1351` | nein | ja | Veranstalter (Verweise auf Institutionen): „veranstaltet“ |
 
-Labeltypen: Für Ereignisse gibt es derzeit keine Labeltypen (Präfix wäre `Ereignis_`). Spalten `label:…` sind deshalb nicht erlaubt.
+Labeltypen: Für Ereignisse gibt es derzeit keine Labeltypen (Präfix wäre `Ereignis_`). Spalten `label_…` sind deshalb nicht erlaubt.
 
 Kopfzeile:
 
 ```csv
-domain,domain_uri,pmb_id,name,kind,start_date_written,end_date_written,uris,collection,notes,references,img_url
+domain,domain_uri,pmb_id,name,kind,start_date_written,end_date_written,contributors_1256,performance-of_1201,place-of-performance_1202,performing_institution_1351,uris,collection,notes,references,img_url
 ```
 
-Beispiel:
+Beispiel (Adele Sandrock und Liebelei über die GND, Burgtheater als Ort und als Institution über die PMB-ID):
 
 ```csv
-domain,domain_uri,pmb_id,name,kind,start_date_written,end_date_written,uris,collection,notes,references,img_url
-schnitzler-kultur,,,"Uraufführung von Liebelei, Burgtheater, 9.10.1895",Uraufführung,1895-10-09,,,,,,
+domain,domain_uri,pmb_id,name,kind,start_date_written,end_date_written,contributors_1256,performance-of_1201,place-of-performance_1202,performing_institution_1351,uris,collection,notes,references,img_url
+schnitzler-kultur,,,"Uraufführung von Liebelei, Burgtheater, 9.10.1895",Uraufführung,1895-10-09,,https://d-nb.info/gnd/118605429,https://d-nb.info/gnd/7522098-2,14,36247,,,,,
 ```
 
 ### 3.5 Werk
@@ -209,21 +226,23 @@ schnitzler-kultur,,,"Uraufführung von Liebelei, Burgtheater, 9.10.1895",Urauff�
 | `kind`               | nein    | nein     | Werktyp (Vokabular *WorkType*, z. B. `Roman`, `Mehraktiges Drama`, `Gedicht`) |
 | `start_date_written` | nein    | nein     | Entstehung bzw. Erscheinen |
 | `end_date_written`   | nein    | nein     | Ende der Entstehung, falls ein Zeitraum gemeint ist |
-| `created_by`         | nein    | ja       | Urheber:innen als Verweise auf Personen; legt je Person die Beziehung „geschaffen von“ an |
+| `created-by_1049`    | nein    | ja       | Urheber:innen (Verweise auf Personen): „geschaffen von“ |
+| `created-by_text_5070` | nein  | ja       | Urheber:innen der Textgrundlage (Verweise auf Personen): „wurde geschaffen (Textgrundlage) von“ |
+| `created-by_sound_1217` | nein | ja       | Urheber:innen der Vertonung (Verweise auf Personen): „wurde geschaffen (Vertonung) von“ |
 
-Labeltypen: `label:Werk_Namensvariante`, `label:Werk_Arbeitstitel`, `label:Werk_unter-diesem-Namen-oder-Kürzel-veröffentlicht`, `label:Werk_Bibliografische-Angabe`, `label:Werk_Link`
+Labeltypen: `label_werk_namensvariante`, `label_werk_arbeitstitel`, `label_werk_unter-diesem-namen-oder-kürzel-veröffentlicht`, `label_werk_bibliografische-angabe`, `label_werk_link`
 
 Kopfzeile:
 
 ```csv
-domain,domain_uri,pmb_id,name,kind,start_date_written,end_date_written,created_by,uris,label:Werk_Namensvariante,label:Werk_Arbeitstitel,collection,notes,references,img_url
+domain,domain_uri,pmb_id,name,kind,start_date_written,end_date_written,created-by_1049,created-by_text_5070,created-by_sound_1217,uris,label_werk_namensvariante,label_werk_arbeitstitel,collection,notes,references,img_url
 ```
 
 Beispiel (Urheber über die GND-URI, die bei Schnitzler bereits in der PMB gespeichert ist):
 
 ```csv
-domain,domain_uri,pmb_id,name,kind,start_date_written,end_date_written,created_by,uris,label:Werk_Namensvariante,label:Werk_Arbeitstitel,collection,notes,references,img_url
-schnitzler-briefe,,,Liebelei,Mehraktiges Drama,1894,,https://d-nb.info/gnd/118609807,https://d-nb.info/gnd/4271929-9,,Das arme Mädel,,,,
+domain,domain_uri,pmb_id,name,kind,start_date_written,end_date_written,created-by_1049,created-by_text_5070,created-by_sound_1217,uris,label_werk_namensvariante,label_werk_arbeitstitel,collection,notes,references,img_url
+schnitzler-briefe,,,Liebelei,Mehraktiges Drama,1894,,https://d-nb.info/gnd/118609807,,,https://d-nb.info/gnd/7522098-2,,Das arme Mädel,,,,
 ```
 
 ## 4. Erlaubte Werte für `domain`
@@ -262,10 +281,11 @@ Zeilen, die nicht importiert werden können, werden mit Zeilennummer und Grund i
 - `name` fehlt (bei Personen: `name` und `first_name` fehlen),
 - unbekannter oder mehrdeutiger Vokabularwert in `profession`, `title` oder `kind`,
 - Labeltyp ohne passendes Präfix für den Entitätstyp,
+- unbekannte Spalte, z. B. eine Beziehungsspalte, die für den Entitätstyp nicht vorgesehen ist (die ganze Datei wird dann nicht importiert),
 - `pmb_id` existiert nicht oder gehört zu einem anderen Entitätstyp,
 - URIs einer Zeile zeigen auf verschiedene PMB-Entitäten.
 
 Nur als Warnung (die Zeile wird importiert, die Beziehung fehlt oder kommt hinzu):
 
-- ein Verweis in `birth_place`, `death_place` oder `created_by` kann nicht aufgelöst werden oder zeigt auf eine Entität des falschen Typs,
+- ein Verweis in einer Beziehungsspalte kann nicht aufgelöst werden oder zeigt auf eine Entität des falschen Typs,
 - eine Person hat schon einen anderen Geburts- oder Sterbeort.
