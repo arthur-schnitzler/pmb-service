@@ -1,2 +1,2 @@
 domain,domain_uri,pmb_id,name,kind,start_date_written,end_date_written,uris,person,place,work,institution,event,collection,notes,references,img_url
-schnitzler-kultur,,,"Uraufführung von Liebelei, Burgtheater, 9.10.1895",Uraufführung,1895-10-09,,,1256:https://d-nb.info/gnd/118605429{1895-10-09},1202:14{1895-10-09},1201:https://d-nb.info/gnd/7522098-2{1895-10-09},1351:36247{1895-10-09},,,,,
+schnitzler-kultur,,,"Uraufführung von Liebelei, Burgtheater, 9.10.1895",Uraufführung,1895-10-09,,,r1256:https://d-nb.info/gnd/118605429{1895-10-09},r1202:14{1895-10-09},r1201:https://d-nb.info/gnd/7522098-2{1895-10-09},r1351:36247{1895-10-09},,,,,

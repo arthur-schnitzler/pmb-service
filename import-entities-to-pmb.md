@@ -16,11 +16,16 @@ Vorlagen zum Ausfüllen liegen in [import-templates/](import-templates/): [perso
 
 ### Bearbeiten in Google Sheets
 
-Google Sheets wandelt Werte beim Import und bei der Eingabe automatisch um: `88:50` wird zur Uhrzeit 88:50:00, `1862-05-15` zu einem Datum, `48.20849` je nach Spracheinstellung zu einer Zahl mit Komma. Beim Export als CSV stehen dann falsche Werte in der Datei. Deshalb:
+Das Format ist so gewählt, dass Google Sheets beim Import keine Werte verändert. Die Vorlagen können einfach in Google Drive hochgeladen und als Google-Tabelle geöffnet werden; für die PMB wird über *Datei → Herunterladen → Kommagetrennte Werte (.csv)* exportiert. Getestet am 9.12.2026 (Upload mit Umwandlung in eine Google-Tabelle, deutsche Spracheinstellung, Export als CSV):
 
-1. Die CSV über *Datei → Importieren → Hochladen* in eine leere Tabelle laden, nicht durch Doppelklick in Google Drive öffnen, und im Import-Dialog die **Umwandlung von Text in Zahlen, Datumsangaben und Formeln ausschalten**.
-2. Danach alle Spalten markieren und als **Nur Text** formatieren (*Format → Zahl → Nur Text*). Dann bleiben auch neu eingegebene Werte unverändert.
-3. Für den Import in die PMB über *Datei → Herunterladen → Kommagetrennte Werte (.csv)* exportieren.
+| unverändert                                                         | verändert (deshalb nicht verwendet)                  |
+|---------------------------------------------------------------------|------------------------------------------------------|
+| Daten wie `1862-05-15`, `1862-05`, `1894`, `15.5.1862`, `ab 1900`    | `88:50` → `88:50:00` (Uhrzeit), daher `r88:50`        |
+| geschriebene Daten wie `[5.?] Mai 1900<1900-05-05>`                  | `-1109:12695` → `-1320:35:00`, daher `r-1109:12695`   |
+| URIs, Listen mit `\|`, Beziehungen mit `r` wie `r88:50{1862-05-15}`  | `48.20849` → `4.820.849`, daher `geo:48.20849,16.37208` |
+| `geo:48.20849,16.37208`                                              | |
+
+Unabhängig vom Format gilt außerdem: Ein Wert darf nicht mit `=` beginnen, sonst berechnet Sheets ihn als Formel; und führende Nullen gehen verloren (`0050` → `50`). Beides kommt in den Vorlagen nicht vor.
 
 ## 1. Allgemeine Regeln
 
@@ -75,16 +80,17 @@ In den Spalten `profession`, `title` und `kind` muss der Wert genau einem Eintra
 Jede CSV hat fünf Beziehungsspalten, eine je Ziel-Entitätstyp: `person`, `place`, `work`, `institution`, `event`. Die Spalte gibt an, **wohin** die Beziehung führt; die Zeile ist die Entität, **von der** sie ausgeht. Eine Beziehung wird so geschrieben:
 
 ```text
-<beziehungs-id>:<ziel>
-<beziehungs-id>:<ziel>{<von>}
-<beziehungs-id>:<ziel>{<von>;<bis>}
+r<beziehungs-id>:<ziel>
+r<beziehungs-id>:<ziel>{<von>}
+r<beziehungs-id>:<ziel>{<von>;<bis>}
 ```
 
 Mehrere Beziehungen in einer Zelle werden mit `|` getrennt.
 
 | Teil              | Inhalt |
 |-------------------|--------|
-| `<beziehungs-id>` | ID des Beziehungstyps in der PMB (siehe Spickzettel). Bei Beziehungen zwischen zwei Entitäten desselben Typs mit vorangestelltem `-` für die Gegenrichtung (siehe unten). |
+| `r`               | fester Anfang jeder Beziehung (für „relation“). Ohne den Buchstaben würde Google Sheets z. B. `88:50` als Uhrzeit 88:50:00 lesen. |
+| `<beziehungs-id>` | ID des Beziehungstyps in der PMB (siehe Spickzettel). Bei Beziehungen zwischen zwei Entitäten desselben Typs mit vorangestelltem `-` für die Gegenrichtung, also `r-1109:…` (siehe unten). |
 | `:`               | trennt die ID vom Ziel. Maßgeblich ist der **erste** Doppelpunkt, das Ziel darf also eine URI mit `https:` sein. |
 | `<ziel>`          | Verweis auf die andere Entität: PMB-ID oder URI (siehe „Ziel“). |
 | `{…}`             | optional: Datum der Beziehung. Geschweifte Klammern kommen weder in URIs noch in Datumsangaben vor. |
@@ -94,13 +100,13 @@ Beispiele:
 
 | Eintrag (in der Spalte `place` einer Personen-CSV) | Bedeutung |
 |------------------------------------------|-----------|
-| `88:50`                                  | geboren in Wien (PMB-ID 50), ohne Datum |
-| `88:50{1862-05-15}`                      | dasselbe mit Datum |
-| `88:https://www.geonames.org/2761369`    | Ziel über eine URI statt der PMB-ID |
-| `88:50{[5.?] Mai 1900<1900-05-05>}`      | mit geschriebenem Datum: angezeigt wird der Text, gerechnet wird mit dem Datum in spitzen Klammern |
-| `1181:50{1870;1880}`                     | hält sich auf in Wien (1181), mit Anfangs- und Enddatum |
-| `1181:50{;1880}`                         | dasselbe, nur mit Enddatum |
-| `88:50{1862-05-15}\|89:50{1931-10-21}`   | zwei Beziehungen in einer Zelle |
+| `r88:50`                                  | geboren in Wien (PMB-ID 50), ohne Datum |
+| `r88:50{1862-05-15}`                      | dasselbe mit Datum |
+| `r88:https://www.geonames.org/2761369`    | Ziel über eine URI statt der PMB-ID |
+| `r88:50{[5.?] Mai 1900<1900-05-05>}`      | mit geschriebenem Datum: angezeigt wird der Text, gerechnet wird mit dem Datum in spitzen Klammern |
+| `r1181:50{1870;1880}`                     | hält sich auf in Wien (1181), mit Anfangs- und Enddatum |
+| `r1181:50{;1880}`                         | dasselbe, nur mit Enddatum |
+| `r88:50{1862-05-15}\|r89:50{1931-10-21}`   | zwei Beziehungen in einer Zelle |
 
 Enthält eine Zelle ein Komma (etwa in `um 1900<1900-01-01,1895-01-01,1905-12-31>`), muss sie wie jeder CSV-Wert mit Komma in `"` stehen.
 
@@ -123,10 +129,10 @@ Der Verweis wird so aufgelöst:
 
 ### Richtung
 
-- **Verschiedene Entitätstypen** (z. B. Person – Ort): Die Richtung ergibt sich aus den Typen. `88` bedeutet „Person geboren in Ort“, egal ob die Beziehung in der Spalte `place` der Personen-CSV oder in der Spalte `person` der Orts-CSV steht. Ein `-` vor der ID ist hier nicht erlaubt.
+- **Verschiedene Entitätstypen** (z. B. Person – Ort): Die Richtung ergibt sich aus den Typen. `r88` bedeutet „Person geboren in Ort“, egal ob die Beziehung in der Spalte `place` der Personen-CSV oder in der Spalte `person` der Orts-CSV steht. Ein `-` vor der ID ist hier nicht erlaubt.
 - **Gleicher Entitätstyp** (z. B. Person – Person, Werk – Werk): Die Zeile ist die Ausgangsseite, die Bezeichnung wird also „Zeile *Beziehung* Ziel“ gelesen. Für die Gegenrichtung steht `-` vor der ID. Beispiel in der Zeile von Arthur Schnitzler (2121), Spalte `person`:
-  - `1109:12695` heißt „Arthur Schnitzler *ist Elternteil von* Johann Schnitzler“ (falsch),
-  - `-1109:12695` heißt „Johann Schnitzler *ist Elternteil von* Arthur Schnitzler“ (richtig).
+  - `r1109:12695` heißt „Arthur Schnitzler *ist Elternteil von* Johann Schnitzler“ (falsch),
+  - `r-1109:12695` heißt „Johann Schnitzler *ist Elternteil von* Arthur Schnitzler“ (richtig).
 
 ### Prüfungen
 
@@ -199,7 +205,7 @@ Beispiel (Geburts- und Sterbeort Wien, Vater Johann Schnitzler über die Gegenri
 
 ```csv
 domain,domain_uri,pmb_id,name,first_name,gender,profession,title,start_date_written,end_date_written,uris,person,place,work,institution,event,label_person_pseudonym,label_person_geburtsname_nachname,collection,notes,references,img_url
-schnitzler-briefe,https://schnitzler-briefe.acdh.oeaw.ac.at/pmb2121.html,2121,Schnitzler,Arthur,male,Schriftsteller/Schriftstellerin|Arzt/Ärztin,,1862-05-15,1931-10-21,https://d-nb.info/gnd/118609807|https://www.wikidata.org/entity/Q44331,-1109:12695,88:50{1862-05-15}|89:50{1931-10-21},,,,Anatol,,,,,
+schnitzler-briefe,https://schnitzler-briefe.acdh.oeaw.ac.at/pmb2121.html,2121,Schnitzler,Arthur,male,Schriftsteller/Schriftstellerin|Arzt/Ärztin,,1862-05-15,1931-10-21,https://d-nb.info/gnd/118609807|https://www.wikidata.org/entity/Q44331,r-1109:12695,r88:50{1862-05-15}|r89:50{1931-10-21},,,,Anatol,,,,,
 ```
 
 ### 4.2 Ort
@@ -208,26 +214,25 @@ schnitzler-briefe,https://schnitzler-briefe.acdh.oeaw.ac.at/pmb2121.html,2121,Sc
 |----------------------|---------|----------|--------|
 | `name`               | ja      | nein     | Ortsname |
 | `kind`               | nein    | nein     | Ortstyp (Vokabular *PlaceType*, z. B. `Besiedelter Ort (A.BSO)`) |
-| `lat`                | nein    | nein     | Breitengrad als Dezimalzahl mit Punkt, -90 bis 90 (z. B. `48.20849`) |
-| `lng`                | nein    | nein     | Längengrad als Dezimalzahl mit Punkt, -180 bis 180 (z. B. `16.37208`) |
+| `coordinates`        | nein    | nein     | Koordinaten als Geo-URI `geo:<breite>,<länge>`, Dezimalzahlen mit Punkt, z. B. `geo:48.20849,16.37208`. Breite -90 bis 90, Länge -180 bis 180. |
 | `start_date_written` | nein    | nein     | Gründung bzw. Errichtung |
 | `end_date_written`   | nein    | nein     | Auflösung bzw. Abriss |
 
-`lat` und `lng` werden nur gemeinsam gespeichert. Fehlt einer der beiden Werte oder liegt er außerhalb des Bereichs, bleiben beide leer.
+`coordinates` wird in die PMB-Felder `lat` und `lng` aufgeteilt. Liegt einer der Werte außerhalb des Bereichs, bleiben beide leer. Die Form `geo:…` ist nötig, weil Google Sheets eine einzelne Dezimalzahl wie `48.20849` in `4.820.849` umwandelt.
 
 Labeltypen: `label_ort_namensvariante`, `label_ort_früherer_name`
 
 Kopfzeile:
 
 ```csv
-domain,domain_uri,pmb_id,name,kind,lat,lng,start_date_written,end_date_written,uris,person,place,work,institution,event,label_ort_namensvariante,label_ort_früherer_name,collection,notes,references,img_url
+domain,domain_uri,pmb_id,name,kind,coordinates,start_date_written,end_date_written,uris,person,place,work,institution,event,label_ort_namensvariante,label_ort_früherer_name,collection,notes,references,img_url
 ```
 
 Beispiel:
 
 ```csv
-domain,domain_uri,pmb_id,name,kind,lat,lng,start_date_written,end_date_written,uris,person,place,work,institution,event,label_ort_namensvariante,label_ort_früherer_name,collection,notes,references,img_url
-wienerschnitzler,,,Wien,Besiedelter Ort (A.BSO),48.20849,16.37208,,,https://www.geonames.org/2761369|https://www.wikidata.org/entity/Q1741,,,,,,Vienna|Wean,Vindobona,,,,
+domain,domain_uri,pmb_id,name,kind,coordinates,start_date_written,end_date_written,uris,person,place,work,institution,event,label_ort_namensvariante,label_ort_früherer_name,collection,notes,references,img_url
+wienerschnitzler,,,Wien,Besiedelter Ort (A.BSO),"geo:48.20849,16.37208",,,https://www.geonames.org/2761369|https://www.wikidata.org/entity/Q1741,,,,,,Vienna|Wean,Vindobona,,,,
 ```
 
 ### 4.3 Werk
@@ -251,7 +256,7 @@ Beispiel (Urheber über die GND-URI, die bei Schnitzler bereits in der PMB gespe
 
 ```csv
 domain,domain_uri,pmb_id,name,kind,start_date_written,end_date_written,uris,person,place,work,institution,event,label_werk_namensvariante,label_werk_arbeitstitel,collection,notes,references,img_url
-schnitzler-briefe,,,Liebelei,Mehraktiges Drama,1894,,https://d-nb.info/gnd/7522098-2,1049:https://d-nb.info/gnd/118609807,,,,,,Das arme Mädel,,,,
+schnitzler-briefe,,,Liebelei,Mehraktiges Drama,1894,,https://d-nb.info/gnd/7522098-2,r1049:https://d-nb.info/gnd/118609807,,,,,,Das arme Mädel,,,,
 ```
 
 ### 4.4 Institution
@@ -275,7 +280,7 @@ Beispiel (Sitz Berlin über GeoNames):
 
 ```csv
 domain,domain_uri,pmb_id,name,kind,start_date_written,end_date_written,uris,person,place,work,institution,event,label_institution_namensvariante,collection,notes,references,img_url
-schnitzler-fischer,,,S. Fischer Verlag,Verlag,1886,,https://d-nb.info/gnd/43325-1,,970:https://www.geonames.org/2950159,,,,S. Fischer|Fischer Verlag,,,,
+schnitzler-fischer,,,S. Fischer Verlag,Verlag,1886,,https://d-nb.info/gnd/43325-1,,r970:https://www.geonames.org/2950159,,,,S. Fischer|Fischer Verlag,,,,
 ```
 
 ### 4.5 Ereignis
@@ -299,7 +304,7 @@ Beispiel (Adele Sandrock und Liebelei über die GND, Burgtheater als Ort und als
 
 ```csv
 domain,domain_uri,pmb_id,name,kind,start_date_written,end_date_written,uris,person,place,work,institution,event,collection,notes,references,img_url
-schnitzler-kultur,,,"Uraufführung von Liebelei, Burgtheater, 9.10.1895",Uraufführung,1895-10-09,,,1256:https://d-nb.info/gnd/118605429{1895-10-09},1202:14{1895-10-09},1201:https://d-nb.info/gnd/7522098-2{1895-10-09},1351:36247{1895-10-09},,,,,
+schnitzler-kultur,,,"Uraufführung von Liebelei, Burgtheater, 9.10.1895",Uraufführung,1895-10-09,,,r1256:https://d-nb.info/gnd/118605429{1895-10-09},r1202:14{1895-10-09},r1201:https://d-nb.info/gnd/7522098-2{1895-10-09},r1351:36247{1895-10-09},,,,,
 ```
 
 ## 5. Erlaubte Werte für `domain`
@@ -345,7 +350,7 @@ Zeilen, die nicht importiert werden können, werden mit Zeilennummer und Grund i
 
 Nur als Warnung (die Zeile wird importiert, die Beziehung fehlt oder kommt hinzu):
 
-- eine Beziehung ist nicht wie in Abschnitt 3 aufgebaut (z. B. fehlender `:`, nicht geschlossene `{`),
+- eine Beziehung ist nicht wie in Abschnitt 3 aufgebaut (z. B. fehlendes `r` oder `:`, nicht geschlossene `{`),
 - die Beziehungs-ID existiert nicht oder passt nicht zu den beiden Entitätstypen, oder sie hat ein `-` bei verschiedenen Entitätstypen,
 - ein Ziel kann nicht aufgelöst werden oder zeigt auf eine Entität des falschen Typs,
 - ein Datum in `{…}` kann nicht interpretiert werden,
