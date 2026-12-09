@@ -49,6 +49,45 @@ Bevor eine neue Entität angelegt wird, wird in dieser Reihenfolge gesucht:
 
 Zeigen zwei URIs einer Zeile auf zwei verschiedene PMB-Entitäten, wird die Zeile nicht importiert, sondern im Fehlerbericht ausgegeben.
 
+### Verweise auf andere Entitäten (Beziehungen)
+
+Einige Spalten legen eine Beziehung zu einer anderen Entität an: `birth_place` und `death_place` bei Personen, `created_by` bei Werken. In diesen Spalten steht keine Bezeichnung, denn Namen sind nicht eindeutig. Stattdessen steht dort ein Verweis in einer dieser Formen:
+
+| Form                       | Beispiel |
+|----------------------------|----------|
+| PMB-ID                     | `50` |
+| PMB-URI                    | `https://pmb.acdh.oeaw.ac.at/entity/50/` |
+| Normdaten-URI              | `https://www.geonames.org/2761369`, `https://d-nb.info/gnd/118609807` |
+| Projekt-URI (`domain_uri`) | `https://schnitzler-briefe.acdh.oeaw.ac.at/pmb50.html` |
+
+Der Verweis wird so aufgelöst:
+
+1. Ist es eine PMB-ID oder eine URI, die schon in der PMB gespeichert ist, wird die zugehörige Entität verwendet. Sie muss den passenden Typ haben (Ort bzw. Person).
+2. Ist es eine GND-, Wikidata- oder GeoNames-URI, die noch nicht in der PMB gespeichert ist, wird die Entität aus den Normdaten neu angelegt.
+3. Sonst kann der Verweis nicht aufgelöst werden. Die Entität der Zeile wird trotzdem importiert, nur die Beziehung fehlt, und der Verweis wird im Fehlerbericht ausgegeben.
+
+Die Beziehungstypen sind nicht frei wählbar. Der Import verwendet die Typen, die in [pmb/settings.py](pmb/settings.py) festgelegt sind:
+
+| Spalte        | Beziehung                     | Beziehungstyp (Einstellung, ID)   | Datum der Beziehung |
+|---------------|-------------------------------|-----------------------------------|---------------------|
+| `birth_place` | Person – Ort                  | „geboren in“ (`BIRTH_REL`, 88)    | `start_date_written` der Person |
+| `death_place` | Person – Ort                  | „gestorben in“ (`DEATH_REL`, 89)  | `end_date_written` der Person |
+| `created_by`  | Person – Werk                 | „hat geschaffen“ / „geschaffen von“ (`AUTHOR_RELS`, 1049) | `start_date_written` und `end_date_written` des Werks |
+
+Bestehende Beziehungen werden nie gelöscht oder ersetzt. Gibt es schon eine Beziehung desselben Typs zwischen denselben zwei Entitäten, wird keine zweite angelegt. Hat eine Person schon einen anderen Geburts- oder Sterbeort, wird der neue zusätzlich angelegt und im Fehlerbericht als Warnung ausgegeben.
+
+### Reihenfolge beim Import
+
+Damit Verweise auf neu importierte Entitäten aufgelöst werden können, werden die Dateien in dieser Reihenfolge importiert:
+
+1. Orte
+2. Personen (Verweise auf Orte in `birth_place`, `death_place`)
+3. Institutionen
+4. Ereignisse
+5. Werke (Verweise auf Personen in `created_by`)
+
+Eine Entität, die erst in derselben Lieferung angelegt wird, kann über ihre `domain_uri` angesprochen werden: Ein Werk verweist dann in `created_by` auf die `domain_uri` der Person aus der Personen-Datei.
+
 ### Vokabulare
 
 In den Spalten `profession`, `title` und `kind` muss der Wert genau einem Eintrag im jeweiligen PMB-Vokabular entsprechen, inklusive Groß- und Kleinschreibung und eventueller Kürzel in Klammern (z. B. `Besiedelter Ort (A.BSO)`). Statt des Namens kann auch die ID des Vokabulareintrags angegeben werden. Das ist bei mehrdeutigen Namen nötig, etwa bei Berufen, die mehrfach vorkommen. Unbekannte Werte werden **nicht** neu angelegt, sondern im Fehlerbericht ausgegeben.
@@ -66,6 +105,8 @@ In den Spalten `profession`, `title` und `kind` muss der Wert genau einem Eintra
 | `title`                | nein    | ja       | Titel (Vokabular *Title*, z. B. `Baron/Baronin`) |
 | `start_date_written`   | nein    | nein     | Geburtsdatum |
 | `end_date_written`     | nein    | nein     | Sterbedatum |
+| `birth_place`          | nein    | nein     | Geburtsort als Verweis auf einen Ort; legt die Beziehung „geboren in“ an |
+| `death_place`          | nein    | nein     | Sterbeort als Verweis auf einen Ort; legt die Beziehung „gestorben in“ an |
 
 ¹ Mindestens eines der beiden Felder `name` oder `first_name` muss ausgefüllt sein.
 
@@ -74,14 +115,14 @@ Labeltypen: `label:Person_Namensvariante_Nachname`, `label:Person_Namensvariante
 Kopfzeile:
 
 ```csv
-domain,domain_uri,pmb_id,name,first_name,gender,profession,title,start_date_written,end_date_written,uris,label:Person_Pseudonym,label:Person_Geburtsname_Nachname,collection,notes,references,img_url
+domain,domain_uri,pmb_id,name,first_name,gender,profession,title,start_date_written,end_date_written,birth_place,death_place,uris,label:Person_Pseudonym,label:Person_Geburtsname_Nachname,collection,notes,references,img_url
 ```
 
 Beispiel:
 
 ```csv
-domain,domain_uri,pmb_id,name,first_name,gender,profession,title,start_date_written,end_date_written,uris,label:Person_Pseudonym,label:Person_Geburtsname_Nachname,collection,notes,references,img_url
-schnitzler-briefe,https://schnitzler-briefe.acdh.oeaw.ac.at/pmb2121.html,2121,Schnitzler,Arthur,male,Schriftsteller/Schriftstellerin|Arzt/Ärztin,,1862-05-15,1931-10-21,https://d-nb.info/gnd/118609807|https://www.wikidata.org/entity/Q44331,Anatol,,,,,
+domain,domain_uri,pmb_id,name,first_name,gender,profession,title,start_date_written,end_date_written,birth_place,death_place,uris,label:Person_Pseudonym,label:Person_Geburtsname_Nachname,collection,notes,references,img_url
+schnitzler-briefe,https://schnitzler-briefe.acdh.oeaw.ac.at/pmb2121.html,2121,Schnitzler,Arthur,male,Schriftsteller/Schriftstellerin|Arzt/Ärztin,,1862-05-15,1931-10-21,https://www.geonames.org/2761369,https://www.geonames.org/2761369,https://d-nb.info/gnd/118609807|https://www.wikidata.org/entity/Q44331,Anatol,,,,,
 ```
 
 ### 3.2 Ort
@@ -168,20 +209,21 @@ schnitzler-kultur,,,"Uraufführung von Liebelei, Burgtheater, 9.10.1895",Urauff�
 | `kind`               | nein    | nein     | Werktyp (Vokabular *WorkType*, z. B. `Roman`, `Mehraktiges Drama`, `Gedicht`) |
 | `start_date_written` | nein    | nein     | Entstehung bzw. Erscheinen |
 | `end_date_written`   | nein    | nein     | Ende der Entstehung, falls ein Zeitraum gemeint ist |
+| `created_by`         | nein    | ja       | Urheber:innen als Verweise auf Personen; legt je Person die Beziehung „geschaffen von“ an |
 
 Labeltypen: `label:Werk_Namensvariante`, `label:Werk_Arbeitstitel`, `label:Werk_unter-diesem-Namen-oder-Kürzel-veröffentlicht`, `label:Werk_Bibliografische-Angabe`, `label:Werk_Link`
 
 Kopfzeile:
 
 ```csv
-domain,domain_uri,pmb_id,name,kind,start_date_written,end_date_written,uris,label:Werk_Namensvariante,label:Werk_Arbeitstitel,collection,notes,references,img_url
+domain,domain_uri,pmb_id,name,kind,start_date_written,end_date_written,created_by,uris,label:Werk_Namensvariante,label:Werk_Arbeitstitel,collection,notes,references,img_url
 ```
 
-Beispiel:
+Beispiel (Urheber über die GND-URI, die bei Schnitzler bereits in der PMB gespeichert ist):
 
 ```csv
-domain,domain_uri,pmb_id,name,kind,start_date_written,end_date_written,uris,label:Werk_Namensvariante,label:Werk_Arbeitstitel,collection,notes,references,img_url
-schnitzler-briefe,,,Liebelei,Mehraktiges Drama,1894,,https://d-nb.info/gnd/4271929-9,,Das arme Mädel,,,,
+domain,domain_uri,pmb_id,name,kind,start_date_written,end_date_written,created_by,uris,label:Werk_Namensvariante,label:Werk_Arbeitstitel,collection,notes,references,img_url
+schnitzler-briefe,,,Liebelei,Mehraktiges Drama,1894,,https://d-nb.info/gnd/118609807,https://d-nb.info/gnd/4271929-9,,Das arme Mädel,,,,
 ```
 
 ## 4. Erlaubte Werte für `domain`
@@ -222,3 +264,8 @@ Zeilen, die nicht importiert werden können, werden mit Zeilennummer und Grund i
 - Labeltyp ohne passendes Präfix für den Entitätstyp,
 - `pmb_id` existiert nicht oder gehört zu einem anderen Entitätstyp,
 - URIs einer Zeile zeigen auf verschiedene PMB-Entitäten.
+
+Nur als Warnung (die Zeile wird importiert, die Beziehung fehlt oder kommt hinzu):
+
+- ein Verweis in `birth_place`, `death_place` oder `created_by` kann nicht aufgelöst werden oder zeigt auf eine Entität des falschen Typs,
+- eine Person hat schon einen anderen Geburts- oder Sterbeort.
