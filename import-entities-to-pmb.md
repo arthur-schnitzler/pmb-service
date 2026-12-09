@@ -17,7 +17,7 @@ Eine CSV-Datei enthält immer nur Entitäten **eines** Typs.
 - **Kodierung:** UTF-8 ohne BOM. Texte werden beim Import in Unicode-NFC normalisiert.
 - **Feldtrenner:** Komma (`,`).
 - **Textbegrenzer:** doppeltes Anführungszeichen (`"`). Ein Anführungszeichen im Wert wird verdoppelt (`""`).
-- **Kopfzeile:** Die erste Zeile enthält die Spaltennamen genau so, wie sie unten stehen. Alle Spaltennamen sind klein geschrieben und enthalten keine Leerzeichen; Wörter sind durch `_` oder `-` verbunden. Die Reihenfolge der Spalten ist beliebig. Optionale Spalten dürfen fehlen.
+- **Kopfzeile:** Die erste Zeile enthält die Spaltennamen genau so, wie sie unten stehen. Alle Spaltennamen sind klein geschrieben und enthalten keine Leerzeichen. Die Grundspalten folgen den Feldnamen der PMB und verbinden Wörter mit `_` (z. B. `start_date_written`). In Beziehungsspalten sind die Wörter mit `-` verbunden, und nur vor der ID steht ein `_` (z. B. `place-of-birth_88`). Die Reihenfolge der Spalten ist beliebig. Optionale Spalten dürfen fehlen.
 - **Mehrere Werte in einer Zelle:** werden mit `|` getrennt, z. B. `Schriftsteller/Schriftstellerin|Arzt/Ärztin`. Leerzeichen vor und nach `|` werden entfernt. Ein `|` darf deshalb in keinem Wert selbst vorkommen.
 - **Leere Zelle:** Es gibt keinen Wert. Bei einer Aktualisierung (siehe `pmb_id`) bleibt der bestehende Wert dann unverändert.
 - **Eine Zeile = eine Entität.**
@@ -52,20 +52,20 @@ Zeigen zwei URIs einer Zeile auf zwei verschiedene PMB-Entitäten, wird die Zeil
 
 ### Beziehungen zu anderen Entitäten
 
-Beziehungsspalten heißen `<bezeichnung>_<id>`. Die Zahl nach dem letzten `_` ist die ID des Beziehungstyps in der PMB; nur sie ist für den Import maßgeblich. Wird ein Beziehungstyp in der PMB umbenannt, bleibt der Spaltenname gleich. Erlaubt sind diese Spalten:
+Beziehungsspalten heißen `<bezeichnung>_<id>`, wobei die Wörter der Bezeichnung mit `-` verbunden sind. Die Zahl nach dem letzten `_` ist die ID des Beziehungstyps in der PMB; nur sie ist für den Import maßgeblich. Wird ein Beziehungstyp in der PMB umbenannt, bleibt der Spaltenname gleich. Erlaubt sind diese Spalten:
 
 | Zeile       | Spalte                        | verweist auf | Beziehungstyp (ID)                                                     | Mehrfach | Datum der Beziehung |
 |-------------|-------------------------------|--------------|------------------------------------------------------------------------|----------|---------------------|
 | Person      | `place-of-birth_88`           | Ort          | „geboren in“ (88)                                                      | nein     | `start_date_written` der Person |
 | Person      | `place-of-death_89`           | Ort          | „gestorben in“ (89)                                                    | nein     | `end_date_written` der Person |
 | Werk        | `created-by_1049`             | Person       | „hat geschaffen“ / „geschaffen von“ (1049)                             | ja       | Datum des Werks |
-| Werk        | `created-by_text_5070`        | Person       | „hat geschaffen (Textgrundlage) von“ / „wurde geschaffen (Textgrundlage) von“ (5070) | ja | Datum des Werks |
-| Werk        | `created-by_sound_1217`       | Person       | „hat geschaffen (Vertonung)“ / „wurde geschaffen (Vertonung) von“ (1217) | ja     | Datum des Werks |
-| Institution | `located_in_970`              | Ort          | „angesiedelt in“ (970)                                                 | ja       | keines |
+| Werk        | `created-by-text_5070`        | Person       | „hat geschaffen (Textgrundlage) von“ / „wurde geschaffen (Textgrundlage) von“ (5070) | ja | Datum des Werks |
+| Werk        | `created-by-sound_1217`       | Person       | „hat geschaffen (Vertonung)“ / „wurde geschaffen (Vertonung) von“ (1217) | ja     | Datum des Werks |
+| Institution | `located-in_970`              | Ort          | „angesiedelt in“ (970)                                                 | ja       | keines |
 | Ereignis    | `contributors_1256`           | Person       | „mitwirkend“ / „hat mitwirkend“ (1256)                                 | ja       | Datum des Ereignisses |
 | Ereignis    | `performance-of_1201`         | Werk         | „ist Aufführung von“ / „wurde aufgeführt bei“ (1201)                   | ja       | Datum des Ereignisses |
 | Ereignis    | `place-of-performance_1202`   | Ort          | „Veranstaltungsort von“ / „veranstaltet in“ (1202)                     | ja       | Datum des Ereignisses |
-| Ereignis    | `performing_institution_1351` | Institution  | „veranstaltet“ / „veranstaltet von“ (1351)                             | ja       | Datum des Ereignisses |
+| Ereignis    | `performing-institution_1351` | Institution  | „veranstaltet“ / „veranstaltet von“ (1351)                             | ja       | Datum des Ereignisses |
 
 „Datum des Werks“ bzw. „Datum des Ereignisses“ heißt: `start_date_written` und `end_date_written` der Zeile werden für die Beziehung übernommen.
 
@@ -173,20 +173,20 @@ wienerschnitzler,,,Wien,Besiedelter Ort (A.BSO),48.20849,16.37208,,,https://www.
 | `kind`               | nein    | nein     | Institutionstyp (Vokabular *InstitutionType*, z. B. `Verlag`, `Zeitschriftenredaktion`) |
 | `start_date_written` | nein    | nein     | Gründung |
 | `end_date_written`   | nein    | nein     | Auflösung |
-| `located_in_970`     | nein    | ja       | Sitz (Verweise auf Orte): „angesiedelt in“ |
+| `located-in_970`     | nein    | ja       | Sitz (Verweise auf Orte): „angesiedelt in“ |
 
 Labeltypen: `label_institution_namensvariante`
 
 Kopfzeile:
 
 ```csv
-domain,domain_uri,pmb_id,name,kind,start_date_written,end_date_written,located_in_970,uris,label_institution_namensvariante,collection,notes,references,img_url
+domain,domain_uri,pmb_id,name,kind,start_date_written,end_date_written,located-in_970,uris,label_institution_namensvariante,collection,notes,references,img_url
 ```
 
 Beispiel (Sitz Berlin über GeoNames):
 
 ```csv
-domain,domain_uri,pmb_id,name,kind,start_date_written,end_date_written,located_in_970,uris,label_institution_namensvariante,collection,notes,references,img_url
+domain,domain_uri,pmb_id,name,kind,start_date_written,end_date_written,located-in_970,uris,label_institution_namensvariante,collection,notes,references,img_url
 schnitzler-fischer,,,S. Fischer Verlag,Verlag,1886,,https://www.geonames.org/2950159,https://d-nb.info/gnd/43325-1,S. Fischer|Fischer Verlag,,,,
 ```
 
@@ -201,20 +201,20 @@ schnitzler-fischer,,,S. Fischer Verlag,Verlag,1886,,https://www.geonames.org/295
 | `contributors_1256`  | nein    | ja       | Mitwirkende (Verweise auf Personen): „mitwirkend“ |
 | `performance-of_1201` | nein   | ja       | aufgeführte Werke (Verweise auf Werke): „ist Aufführung von“ |
 | `place-of-performance_1202` | nein | ja   | Veranstaltungsorte (Verweise auf Orte): „Veranstaltungsort von“ |
-| `performing_institution_1351` | nein | ja | Veranstalter (Verweise auf Institutionen): „veranstaltet“ |
+| `performing-institution_1351` | nein | ja | Veranstalter (Verweise auf Institutionen): „veranstaltet“ |
 
 Labeltypen: Für Ereignisse gibt es derzeit keine Labeltypen (Präfix wäre `Ereignis_`). Spalten `label_…` sind deshalb nicht erlaubt.
 
 Kopfzeile:
 
 ```csv
-domain,domain_uri,pmb_id,name,kind,start_date_written,end_date_written,contributors_1256,performance-of_1201,place-of-performance_1202,performing_institution_1351,uris,collection,notes,references,img_url
+domain,domain_uri,pmb_id,name,kind,start_date_written,end_date_written,contributors_1256,performance-of_1201,place-of-performance_1202,performing-institution_1351,uris,collection,notes,references,img_url
 ```
 
 Beispiel (Adele Sandrock und Liebelei über die GND, Burgtheater als Ort und als Institution über die PMB-ID):
 
 ```csv
-domain,domain_uri,pmb_id,name,kind,start_date_written,end_date_written,contributors_1256,performance-of_1201,place-of-performance_1202,performing_institution_1351,uris,collection,notes,references,img_url
+domain,domain_uri,pmb_id,name,kind,start_date_written,end_date_written,contributors_1256,performance-of_1201,place-of-performance_1202,performing-institution_1351,uris,collection,notes,references,img_url
 schnitzler-kultur,,,"Uraufführung von Liebelei, Burgtheater, 9.10.1895",Uraufführung,1895-10-09,,https://d-nb.info/gnd/118605429,https://d-nb.info/gnd/7522098-2,14,36247,,,,,
 ```
 
@@ -227,21 +227,21 @@ schnitzler-kultur,,,"Uraufführung von Liebelei, Burgtheater, 9.10.1895",Urauff�
 | `start_date_written` | nein    | nein     | Entstehung bzw. Erscheinen |
 | `end_date_written`   | nein    | nein     | Ende der Entstehung, falls ein Zeitraum gemeint ist |
 | `created-by_1049`    | nein    | ja       | Urheber:innen (Verweise auf Personen): „geschaffen von“ |
-| `created-by_text_5070` | nein  | ja       | Urheber:innen der Textgrundlage (Verweise auf Personen): „wurde geschaffen (Textgrundlage) von“ |
-| `created-by_sound_1217` | nein | ja       | Urheber:innen der Vertonung (Verweise auf Personen): „wurde geschaffen (Vertonung) von“ |
+| `created-by-text_5070` | nein  | ja       | Urheber:innen der Textgrundlage (Verweise auf Personen): „wurde geschaffen (Textgrundlage) von“ |
+| `created-by-sound_1217` | nein | ja       | Urheber:innen der Vertonung (Verweise auf Personen): „wurde geschaffen (Vertonung) von“ |
 
 Labeltypen: `label_werk_namensvariante`, `label_werk_arbeitstitel`, `label_werk_unter-diesem-namen-oder-kürzel-veröffentlicht`, `label_werk_bibliografische-angabe`, `label_werk_link`
 
 Kopfzeile:
 
 ```csv
-domain,domain_uri,pmb_id,name,kind,start_date_written,end_date_written,created-by_1049,created-by_text_5070,created-by_sound_1217,uris,label_werk_namensvariante,label_werk_arbeitstitel,collection,notes,references,img_url
+domain,domain_uri,pmb_id,name,kind,start_date_written,end_date_written,created-by_1049,created-by-text_5070,created-by-sound_1217,uris,label_werk_namensvariante,label_werk_arbeitstitel,collection,notes,references,img_url
 ```
 
 Beispiel (Urheber über die GND-URI, die bei Schnitzler bereits in der PMB gespeichert ist):
 
 ```csv
-domain,domain_uri,pmb_id,name,kind,start_date_written,end_date_written,created-by_1049,created-by_text_5070,created-by_sound_1217,uris,label_werk_namensvariante,label_werk_arbeitstitel,collection,notes,references,img_url
+domain,domain_uri,pmb_id,name,kind,start_date_written,end_date_written,created-by_1049,created-by-text_5070,created-by-sound_1217,uris,label_werk_namensvariante,label_werk_arbeitstitel,collection,notes,references,img_url
 schnitzler-briefe,,,Liebelei,Mehraktiges Drama,1894,,https://d-nb.info/gnd/118609807,,,https://d-nb.info/gnd/7522098-2,,Das arme Mädel,,,,
 ```
 
