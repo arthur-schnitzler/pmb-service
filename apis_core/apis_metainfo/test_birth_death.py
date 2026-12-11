@@ -16,8 +16,11 @@ from apis_core.apis_metainfo.birth_death import (
     LIFESPAN,
     NO_LIFESPAN,
     NO_MATCH,
+    OTHER_YEAR,
+    PRECISE,
     RESOLVED,
     SAME,
+    SEVERAL_PRECISE,
     duplicate_person_ids,
     resolve_person,
 )
@@ -118,6 +121,56 @@ class ResolvePersonTestCase(BirthDeathTestCase):
         self.rel(date="1862-05-15")
         self.assert_row(resolve_person(self.person), RESOLVED, SAME)
         self.assertEqual(self.births(), [first])
+
+    def test_end_date_is_ignored(self):
+        self.rel(date="1862-05-15", end_date_written="1862-12-31")
+        clean = self.rel(date="1862-05-15", end_date_written="1862-05-15")
+        self.rel(date="1862-05-15", end_date_written="1863")
+        self.assert_row(resolve_person(self.person), RESOLVED, SAME)
+        self.assertEqual(self.births(), [clean])
+
+    def test_other_year_asks_human(self):
+        self.rel(date="1862-05-15")
+        self.rel(date="1863")
+        self.assert_row(resolve_person(self.person), ASK_HUMAN, OTHER_YEAR)
+        self.assertEqual(len(self.births()), 2)
+
+    def year_only_person(self, life_date):
+        return Person.objects.create(name="Öhler", start_date_written=life_date)
+
+    def test_precise_date_wins_over_year(self):
+        person = self.year_only_person("1877")
+        self.rel(person=person, date="1877")
+        precise = self.rel(person=person, date="1877-06-13")
+        self.assert_row(resolve_person(person), RESOLVED, PRECISE)
+        self.assertEqual(self.births(person), [precise])
+
+    def test_january_first_is_a_placeholder(self):
+        person = self.year_only_person("1866")
+        year = self.rel(person=person, date="1866")
+        self.rel(person=person, date="1866-01-01")
+        self.assert_row(resolve_person(person), RESOLVED, LIFESPAN)
+        self.assertEqual(self.births(person), [year])
+
+    def test_precise_date_must_be_within_life_date(self):
+        person = self.year_only_person("1877-06")
+        month = self.rel(person=person, date="1877-06")
+        self.rel(person=person, date="1877-08-01")
+        self.assert_row(resolve_person(person), RESOLVED, LIFESPAN)
+        self.assertEqual(self.births(person), [month])
+
+    def test_several_precise_dates(self):
+        person = self.year_only_person("1877")
+        self.rel(person=person, date="1877-06-13")
+        self.rel(person=person, date="1877-06-14")
+        self.assert_row(resolve_person(person), ASK_HUMAN, SEVERAL_PRECISE)
+
+    def test_old_date_formats(self):
+        person = self.year_only_person("1430?<1430-01-01>")
+        self.rel(person=person, date="um 1430")
+        matching = self.rel(person=person, date="1430?<1430-01-01>")
+        self.assert_row(resolve_person(person), RESOLVED, LIFESPAN)
+        self.assertEqual(self.births(person), [matching])
 
     def test_death_compares_with_end_date(self):
         self.rel(rel_type=self.died, date="1931")
