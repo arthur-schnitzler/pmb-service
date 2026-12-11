@@ -88,8 +88,6 @@ def resolve_person(person, apply=True, log=None):
 
     rows = []
     for kind, type_ids, life_field in birth_death_kinds():
-        if not type_ids:
-            continue
         relations = list(
             PersonPlace.objects.filter(
                 related_person=person, relation_type_id__in=type_ids
@@ -127,8 +125,6 @@ def duplicate_person_ids():
 
     ids = set()
     for _, type_ids, _ in birth_death_kinds():
-        if not type_ids:
-            continue
         ids.update(
             PersonPlace.objects.filter(
                 relation_type_id__in=type_ids, related_person__isnull=False

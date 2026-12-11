@@ -118,8 +118,7 @@ class PersonListFilter(MyBaseFilter):
     )
 
     def duplicate_birth_death_place_filter(self, queryset, name, value):
-        if value is None:
-            return queryset
+        # not called for an empty value
         if value:
             return queryset.filter(pk__in=duplicate_person_ids())
         return queryset.exclude(pk__in=duplicate_person_ids())

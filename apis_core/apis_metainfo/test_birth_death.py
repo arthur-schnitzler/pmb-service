@@ -180,6 +180,12 @@ class CommandAndFilterTestCase(BirthDeathTestCase):
         self.assertIn("Beer-Hofmann", log)
         self.assertEqual(len(self.births()), 2)
 
+    def test_without_csv(self):
+        out = StringIO()
+        call_command("dedupe_birth_death_places", stdout=out)
+        self.assertNotIn("log written", out.getvalue())
+        self.assertIn("2 persons", out.getvalue())
+
     def test_apply(self):
         out, _ = self.call("--apply")
         self.assertIn("applied", out)
@@ -240,17 +246,32 @@ class MergeTestCase(BirthDeathTestCase):
         self.assertEqual(dated.collection.count(), 0)
         self.assertEqual(list(identical.collection.all()), [collection])
 
-    def test_merge_leaves_unclear_cases_and_warns(self):
-        self.rel()
-        self.rel(person=self.source, place=self.prag)
+    def merge_view(self, entity, target, source):
         user = User.objects.create_user(username="merger", password="pw")
         client = Client()
         client.force_login(user)
         url = reverse(
             "apis:apis_entities:merge_view",
-            kwargs={"entity": "person", "ent_merge_pk": self.source_pk},
+            kwargs={"entity": entity, "ent_merge_pk": source.pk},
         )
-        response = client.post(url, {"entity": self.person.pk}, follow=True)
+        return client.post(url, {"entity": target.pk}, follow=True)
+
+    def test_merge_view_leaves_unclear_cases_and_warns(self):
+        self.rel()
+        self.rel(person=self.source, place=self.prag)
+        response = self.merge_view("person", self.person, self.source)
         self.assertFalse(Person.objects.filter(pk=self.source_pk).exists())
         self.assertEqual(len(self.births()), 2)
         self.assertContains(response, "bitte von Hand bereinigen")
+
+    def test_merge_view_resolves_without_warning(self):
+        self.rel()
+        moved = self.rel(person=self.source, date="1862-05-15")
+        response = self.merge_view("person", self.person, self.source)
+        self.assertEqual(self.births(), [moved])
+        self.assertNotContains(response, "bitte von Hand bereinigen")
+
+    def test_merge_view_other_entities(self):
+        source = Place.objects.create(name="Wien (Duplikat)")
+        self.merge_view("place", self.wien, source)
+        self.assertFalse(Place.objects.filter(pk=source.pk).exists())
