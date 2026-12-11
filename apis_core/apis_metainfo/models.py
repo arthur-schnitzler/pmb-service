@@ -280,11 +280,19 @@ def move_relation(relation, field, entity, log=None):
                 [relation._meta.app_label, relation._meta.model_name, relation.pk, field]
             )
         return
+    absorb_and_log(duplicate, relation, log)
+
+
+def absorb_and_log(duplicate, relation, log=None):
+    """Lets ``duplicate`` absorb ``relation`` (see ``absorb_relation``) and
+    deletes ``relation``. If a merge ``log`` dict is given, a serialized copy
+    of ``relation`` and what ``duplicate`` gained is recorded so
+    ``MergeLog.undo`` can recreate it."""
     if log is not None:
         kept_collections = set(duplicate.collection.values_list("pk", flat=True))
         kept_texts = set(duplicate.text.values_list("pk", flat=True))
         record = {
-            # fresh from the database, i.e. still pointing to the merged entity
+            # fresh from the database, i.e. as it was before this merge step
             "relation": serialize_entity_for_merge_log(relation),
             "kept": [duplicate._meta.app_label, duplicate._meta.model_name, duplicate.pk],
             "uris": list(
@@ -780,6 +788,12 @@ class TempEntityClass(models.Model):
                 save_target = True
             if save_target:
                 self.save()
+            if e_a == "Person":
+                # only one place of birth and death (#198); runs after the
+                # lifespan is inherited, as the rules compare with it
+                from apis_core.apis_metainfo.birth_death import resolve_person
+
+                resolve_person(self, log=log)
             log["target_after"] = merge_tracked_values(self)
             MergeLog.objects.create(
                 target=self,
@@ -946,8 +960,9 @@ class MergeLog(models.Model):
 
             # 3a. recreate relations that were absorbed by an identical relation
             # of the target (before 3b: a self relation may have one side
-            # logged as moved and then been absorbed via its other side)
-            for record in data.get("absorbed_relations", []):
+            # logged as moved and then been absorbed via its other side);
+            # newest first, as a relation may have absorbed several others
+            for record in reversed(data.get("absorbed_relations", [])):
                 for obj in serializers.deserialize(
                     "json", json.dumps(record["relation"])
                 ):

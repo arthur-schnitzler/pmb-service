@@ -17,6 +17,7 @@ from django_tables2 import RequestConfig
 from apis_core.apis_entities.detail_views import RELATIONS_PREVIEW_LIMIT
 from apis_core.apis_entities.models import AbstractEntity, TempEntityClass
 from apis_core.apis_labels.models import Label
+from apis_core.apis_metainfo.birth_death import ASK_HUMAN, resolve_person
 from apis_core.apis_metainfo.errors import MergeUndoError
 from apis_core.apis_metainfo.models import MergeLog, get_merge_undo_days
 from apis_core.apis_relations.models import AbstractRelation
@@ -228,6 +229,15 @@ class MergeEntitiesView(View):
                 ).model_class()
                 target_obj = entity_model_class.objects.get(id=target.id)
                 target_obj.merge_with(int(ent_merge_pk), user=request.user)
+                if entity.lower() == "person":
+                    for row in resolve_person(target_obj, apply=False):
+                        if row["action"] == ASK_HUMAN:
+                            messages.warning(
+                                request,
+                                f"Mehrere Orte für „{row['kind']}“ "
+                                f"({row['reason']}), bitte von Hand bereinigen: "
+                                f"{row['relations']}",
+                            )
                 return redirect(
                     reverse(
                         "apis:apis_entities:generic_entities_edit_view",

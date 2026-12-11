@@ -9,6 +9,7 @@ from django.conf import settings
 
 from apis_core.apis_entities.base_filter import MyBaseFilter
 from apis_core.apis_entities.models import Person
+from apis_core.apis_metainfo.birth_death import duplicate_person_ids
 from apis_core.apis_metainfo.models import Collection
 from apis_core.apis_metainfo.tables import (
     written_order_end_date_written,
@@ -110,6 +111,18 @@ class PersonListFilter(MyBaseFilter):
         method="related_institution_filter",
     )
     collection = django_filters.ModelChoiceFilter(queryset=Collection.objects.all())
+    duplicate_birth_death_place = django_filters.BooleanFilter(
+        label="Mehrere Geburts- oder Sterbeorte",
+        help_text="Personen mit mehr als einer Beziehung 'geboren in' oder 'gestorben in'",
+        method="duplicate_birth_death_place_filter",
+    )
+
+    def duplicate_birth_death_place_filter(self, queryset, name, value):
+        if value is None:
+            return queryset
+        if value:
+            return queryset.filter(pk__in=duplicate_person_ids())
+        return queryset.exclude(pk__in=duplicate_person_ids())
 
     def first_name_label_filter(self, queryset, name, value):
         lookup, value = self.construct_lookup(value)
@@ -187,6 +200,7 @@ class PersonFilterFormHelper(FormHelper):
                     "death_year",
                     "collection",
                     "references",
+                    "duplicate_birth_death_place",
                     css_id="more",
                 ),
                 AccordionGroup(
