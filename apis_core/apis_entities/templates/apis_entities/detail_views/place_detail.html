@@ -65,8 +65,8 @@
             </td>
         </tr>
         <tr>
-            <th class="w-25">Ortstype</th>
-            <td>{% if object.kind.description %} {{ object.kind }} <small>{{ object.kind.description }}</small> {% else %} {{ object.kind }} {% endif %}</td>
+            <th class="w-25">Ortstyp</th>
+            <td>{{ object.kind|default:"" }}{% if object.kind.geonames_code %} <small>(GeoNames: {{ object.kind.geonames_code }})</small>{% endif %}</td>
         </tr>
         {% if object.start_date_written or object.end_date_written %}
         <tr>

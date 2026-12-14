@@ -204,7 +204,62 @@ class ProfessionType(VocabsBaseClass):
 
 
 class PlaceType(VocabsBaseClass):
-    """Holds controlled vocabularies about place-types"""
+    """Holds controlled vocabularies about place-types
+
+    One German vocabulary; the GeoNames feature code is stored alongside
+    where GeoNames knows the type (see ``apis_vocabularies.placetypes``).
+    """
+
+    geonames_code = models.CharField(
+        max_length=20,
+        blank=True,
+        default="",
+        db_index=True,
+        verbose_name="GeoNames-Feature-Code",
+        help_text="z. B. S.THTR; leer, wenn GeoNames den Ortstyp nicht kennt",
+    )
+
+    @property
+    def autocomplete_label(self):
+        if self.geonames_code:
+            return f"{self.name} ({self.geonames_code})"
+        return self.name
+
+    def save(self, *args, **kwargs):
+        from apis_core.apis_vocabularies.placetypes import (
+            description_for,
+            geonames_code_in,
+            german_name,
+        )
+
+        self.name = unicodedata.normalize("NFC", self.name).strip()
+        self.geonames_code = (self.geonames_code or "").strip()
+        # a raw GeoNames code as name ("S.THTR") gets its German name
+        code = geonames_code_in(self.name)
+        if code and not self.geonames_code:
+            self.geonames_code = code
+            self.name = german_name(code)
+            if not self.description:
+                self.description = description_for(code)
+
+        others = PlaceType.objects.all()
+        if self.pk is not None:
+            others = others.exclude(pk=self.pk)
+        if others.filter(name=self.name).exists():
+            raise ValidationError(
+                {"name": "Einen Ortstyp mit diesem Namen gibt es schon."}
+            )
+        if (
+            self.geonames_code
+            and others.filter(geonames_code=self.geonames_code).exists()
+        ):
+            raise ValidationError(
+                {
+                    "geonames_code": "Ein anderer Ortstyp hat schon diesen "
+                    "GeoNames-Feature-Code."
+                }
+            )
+        return super().save(*args, **kwargs)
 
 
 class InstitutionType(VocabsBaseClass):

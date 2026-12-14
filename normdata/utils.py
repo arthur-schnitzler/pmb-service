@@ -25,8 +25,8 @@ from apis_core.apis_vocabularies.models import (
     InstitutionPlaceRelation,
     PersonPlaceRelation,
     PersonWorkRelation,
-    PlaceType,
 )
+from apis_core.apis_vocabularies.placetypes import get_place_type_for_geonames_code
 
 DOMAIN_MAPPING = settings.DOMAIN_MAPPING
 BIRTH_REL = settings.BIRTH_REL
@@ -191,10 +191,7 @@ def get_or_create_place_from_geonames(uri):
             domain="geonames",
             entity=entity,
         )
-        place_type, _ = PlaceType.objects.get_or_create(
-            name=fetched_item["feature code"]
-        )
-        entity.kind = place_type
+        entity.kind = get_place_type_for_geonames_code(fetched_item["feature code"])
         entity.save()
         return entity
 
@@ -577,9 +574,7 @@ def import_from_normdata(raw_url, entity_type):
     elif domain == "geonames":
         try:
             fetched_item = gn_as_object(normalized_url)
-            place_type, _ = PlaceType.objects.get_or_create(
-                name=fetched_item["feature code"]
-            )
+            place_type = get_place_type_for_geonames_code(fetched_item["feature code"])
         except:  # noqa
             pass
         try:

@@ -11,7 +11,7 @@ from django.contrib.contenttypes.models import ContentType
 from django.db.models import Q
 
 from apis_core.apis_vocabularies.direction import directed_relation_type_value
-from apis_core.apis_vocabularies.models import VocabsBaseClass
+from apis_core.apis_vocabularies.models import PlaceType, VocabsBaseClass
 
 from .models import AbstractEntity
 
@@ -191,11 +191,18 @@ class GenericVocabulariesAutocomplete(autocomplete.Select2ListView):
             ).filter(Q(name__icontains=q) | Q(name_reverse__icontains=q))
         if direct == "normal":
             if not is_relation_vocab:
+                if vocab_model is PlaceType:
+                    # German name or GeoNames feature code (#607)
+                    vocab_items = PlaceType.objects.filter(
+                        Q(name__icontains=q) | Q(geonames_code__icontains=q)
+                    )
+                else:
+                    vocab_items = vocab_model.objects.filter(name__icontains=q)
                 choices = [
-                    {"id": x.pk, "text": x.label}
-                    for x in vocab_model.objects.filter(name__icontains=q).order_by(
-                        "parent_class__name", "name"
-                    )[offset : offset + page_size]
+                    {"id": x.pk, "text": getattr(x, "autocomplete_label", x.label)}
+                    for x in vocab_items.order_by("parent_class__name", "name")[
+                        offset : offset + page_size
+                    ]
                 ]
             else:
                 choices = [
