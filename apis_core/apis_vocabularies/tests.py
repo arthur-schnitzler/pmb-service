@@ -1,4 +1,7 @@
+import csv
+import tempfile
 from io import StringIO
+from pathlib import Path
 
 from django.core.exceptions import ValidationError
 from django.core.management import call_command
@@ -123,6 +126,15 @@ class PlaceTypeVocabularyTests(TestCase):
         # the same item may stand for more than one type (Bucht, Buchten)
         PlaceType.objects.create(name="Verlagshaus", wikidata_id="Q2085381")
 
+    def test_save_keeps_what_was_entered_for_a_raw_code(self):
+        hotel = PlaceType.objects.create(
+            name="S.HTL", description="eigene Beschreibung", wikidata_id="Q1"
+        )
+        self.assertEqual((hotel.name, hotel.geonames_code), ("Hotel", "S.HTL"))
+        self.assertEqual(hotel.description, "eigene Beschreibung")
+        self.assertEqual(hotel.wikidata_id, "Q1")
+        self.assertEqual(PlaceType.objects.create(name="Lokal").wikidata_url, "")
+
     def test_save_rejects_duplicate_name_and_code(self):
         PlaceType.objects.create(name="Theater", geonames_code="S.THTR")
         with self.assertRaises(ValidationError):
@@ -151,6 +163,28 @@ class PlaceTypeVocabularyTests(TestCase):
         self.assertEqual(hotel.wikidata_id, "Q27686")
         self.assertIsNone(placetypes.get_place_type_for_geonames_code(""))
         self.assertEqual(PlaceType.objects.count(), 2)
+
+    def test_type_for_geonames_code_keeps_existing_codes(self):
+        # found by name: codes entered by hand are not overwritten
+        museum = PlaceType.objects.create(name="Museum", wikidata_id="Q1")
+        self.assertEqual(placetypes.get_place_type_for_geonames_code("S.MUS"), museum)
+        museum.refresh_from_db()
+        self.assertEqual((museum.geonames_code, museum.wikidata_id), ("S.MUS", "Q1"))
+        oper = PlaceType.objects.create(
+            name="Oper", geonames_code="X.OPER", wikidata_id="Q2"
+        )
+        self.assertEqual(placetypes.get_place_type_for_geonames_code("S.OPRA"), oper)
+        oper.refresh_from_db()
+        self.assertEqual((oper.geonames_code, oper.wikidata_id), ("X.OPER", "Q2"))
+
+    def test_type_for_unknown_geonames_code(self):
+        # a code GeoNames added after our table: kept as it is, no guessing
+        place_type = placetypes.get_place_type_for_geonames_code("S.NEWX")
+        self.assertEqual(
+            (place_type.name, place_type.geonames_code, place_type.wikidata_id),
+            ("S.NEWX", "S.NEWX", ""),
+        )
+        self.assertEqual(place_type.description, "")
 
     def test_unify(self):
         t = self.legacy(
@@ -185,8 +219,19 @@ class PlaceTypeVocabularyTests(TestCase):
             wikidata_id="Q24398318"
         )
 
-        call_command("unify_placetypes", stdout=StringIO())  # dry run
-        self.assertEqual(PlaceType.objects.count(), 11)
+        with tempfile.TemporaryDirectory() as tmp:
+            log = Path(tmp) / "placetypes.csv"
+            call_command("unify_placetypes", "--csv", str(log), stdout=StringIO())
+            with open(log, encoding="utf-8") as f:
+                logged = {row["old_name"]: row for row in csv.DictReader(f)}
+        self.assertEqual(PlaceType.objects.count(), 11, "dry run changes nothing")
+        self.assertEqual(len(logged), 11)
+        self.assertEqual(logged["S.THTR"]["action"], "merge")
+        self.assertEqual(logged["S.THTR"]["merged_into"], str(t["Theater (K.THE)"].pk))
+        self.assertEqual(logged["Theater (K.THE)"]["action"], "update")
+        self.assertEqual(logged["Theater (K.THE)"]["wikidata_id"], "Q24354")
+        self.assertEqual(logged["kein passender Code gefunden"]["action"], "remove")
+        self.assertEqual(logged["U.SMU"]["action"], "delete_unused")
 
         call_command("unify_placetypes", "--apply", stdout=StringIO())
         theater = PlaceType.objects.get(name="Theater")
