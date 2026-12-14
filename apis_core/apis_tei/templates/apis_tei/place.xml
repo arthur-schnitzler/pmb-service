@@ -6,7 +6,8 @@
 {% if object.kind %}
   <desc type="entity_type">{{ object.kind }}</desc>
   <desc type="entity_type_id">{{ object.kind.id }}</desc>{% if object.kind.geonames_code %}
-  <desc type="entity_type_geonames">{{ object.kind.geonames_code }}</desc>{% endif %}{% endif %}
+  <desc type="entity_type_geonames">{{ object.kind.geonames_code }}</desc>{% endif %}{% if object.kind.wikidata_id %}
+  <desc type="entity_type_wikidata">{{ object.kind.wikidata_id }}</desc>{% endif %}{% endif %}
 {% if object.lat %}
 <location type="coords">
   <geo>{{ object.lat }} {{ object.lng }}</geo>

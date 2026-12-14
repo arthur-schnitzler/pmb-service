@@ -64,8 +64,8 @@ class VocabsRelationAdmin(BaseAdminVocabularies):
 
 
 class PlaceTypeAdmin(BaseAdminVocabularies):
-    list_display = ("name", "geonames_code")
-    search_fields = ("name", "geonames_code", "parent_class__name")
+    list_display = ("name", "geonames_code", "wikidata_id")
+    search_fields = ("name", "geonames_code", "wikidata_id", "parent_class__name")
 
 
 app = apps.get_app_config("apis_vocabularies")

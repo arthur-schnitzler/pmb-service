@@ -206,8 +206,9 @@ class ProfessionType(VocabsBaseClass):
 class PlaceType(VocabsBaseClass):
     """Holds controlled vocabularies about place-types
 
-    One German vocabulary; the GeoNames feature code is stored alongside
-    where GeoNames knows the type (see ``apis_vocabularies.placetypes``).
+    One German vocabulary; the GeoNames feature code and the Wikidata id
+    are stored alongside where GeoNames or Wikidata know the type (see
+    ``apis_vocabularies.placetypes``).
     """
 
     geonames_code = models.CharField(
@@ -218,6 +219,20 @@ class PlaceType(VocabsBaseClass):
         verbose_name="GeoNames-Feature-Code",
         help_text="z. B. S.THTR; leer, wenn GeoNames den Ortstyp nicht kennt",
     )
+    wikidata_id = models.CharField(
+        max_length=20,
+        blank=True,
+        default="",
+        db_index=True,
+        verbose_name="Wikidata-ID",
+        help_text="Wikidata-Item für den Ortstyp, z. B. Q24354 (Theatergebäude)",
+    )
+
+    @property
+    def wikidata_url(self):
+        if self.wikidata_id:
+            return f"https://www.wikidata.org/wiki/{self.wikidata_id}"
+        return ""
 
     @property
     def autocomplete_label(self):
@@ -227,13 +242,17 @@ class PlaceType(VocabsBaseClass):
 
     def save(self, *args, **kwargs):
         from apis_core.apis_vocabularies.placetypes import (
+            WIKIDATA_ID_RE,
             description_for,
             geonames_code_in,
             german_name,
+            normalize_wikidata_id,
+            wikidata_for,
         )
 
         self.name = unicodedata.normalize("NFC", self.name).strip()
         self.geonames_code = (self.geonames_code or "").strip()
+        self.wikidata_id = normalize_wikidata_id(self.wikidata_id)
         # a raw GeoNames code as name ("S.THTR") gets its German name
         code = geonames_code_in(self.name)
         if code and not self.geonames_code:
@@ -241,6 +260,12 @@ class PlaceType(VocabsBaseClass):
             self.name = german_name(code)
             if not self.description:
                 self.description = description_for(code)
+            if not self.wikidata_id:
+                self.wikidata_id = wikidata_for(self.name, code)
+        if self.wikidata_id and not WIKIDATA_ID_RE.match(self.wikidata_id):
+            raise ValidationError(
+                {"wikidata_id": "Eine Wikidata-ID sieht so aus: Q24354."}
+            )
 
         others = PlaceType.objects.all()
         if self.pk is not None:

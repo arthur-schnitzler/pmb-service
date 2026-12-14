@@ -1,11 +1,16 @@
 """One vocabulary for place types (#607).
 
 Every place type has a German name. Where GeoNames knows the type, the
-feature code (e.g. ``S.THTR``) is stored in ``PlaceType.geonames_code``.
-Types GeoNames does not cover (Kaffeehaus, Verlag, …) have no code.
+feature code (e.g. ``S.THTR``) is stored in ``PlaceType.geonames_code``;
+where Wikidata has an item for it, its id (e.g. ``Q24354``) is stored in
+``PlaceType.wikidata_id``. Types GeoNames does not cover (Kaffeehaus,
+Verlag, …) have no GeoNames code but mostly a Wikidata id.
 
-The German names of all GeoNames feature codes are kept in
-``data/geonames_feature_codes_de.csv``.
+- ``data/geonames_feature_codes_de.csv``: German names of all GeoNames
+  feature codes, with the Wikidata item that has the code as GeoNames
+  feature code (P2452)
+- ``data/placetypes_pmb.csv``: the PMB types GeoNames does not know, with
+  their Wikidata item
 """
 
 import csv
@@ -17,7 +22,11 @@ from pathlib import Path
 from django.db import transaction
 from django.db.models import Count
 
-FEATURE_CODES_CSV = Path(__file__).parent / "data" / "geonames_feature_codes_de.csv"
+DATA = Path(__file__).parent / "data"
+FEATURE_CODES_CSV = DATA / "geonames_feature_codes_de.csv"
+PMB_TERMS_CSV = DATA / "placetypes_pmb.csv"
+
+WIKIDATA_ID_RE = re.compile(r"^Q[1-9][0-9]*$")
 
 # a GeoNames feature code at the start of a name: "S.THTR", "T.ISL [Insel]"
 GEONAMES_CODE_RE = re.compile(r"^([A-Z])\.([A-Z0-9]+)\b")
@@ -51,6 +60,28 @@ def feature_codes():
 @lru_cache
 def code_by_name():
     return {row["name"]: code for code, row in feature_codes().items()}
+
+
+@lru_cache
+def pmb_terms():
+    """name -> Wikidata id of the PMB types GeoNames does not know"""
+    with open(PMB_TERMS_CSV, encoding="utf-8") as f:
+        return {row["name"]: row["wikidata"] for row in csv.DictReader(f)}
+
+
+def wikidata_for(name, code):
+    """the Wikidata id for a type of the new vocabulary, "" if unknown"""
+    if code:
+        row = feature_codes().get(code)
+        return row["wikidata"] if row else ""
+    return pmb_terms().get(name, "")
+
+
+def normalize_wikidata_id(value):
+    """ "Q24354", "q24354" or a Wikidata URL -> "Q24354"; "" stays "" """
+    value = (value or "").strip().rstrip("/")
+    value = value.rsplit("/", 1)[-1].upper()
+    return value
 
 
 def geonames_code_in(name):
@@ -104,14 +135,24 @@ def get_place_type_for_geonames_code(code):
     if place_type:
         return place_type
     name = german_name(code) or code
+    wikidata_id = wikidata_for(name, code)
     place_type = PlaceType.objects.filter(name=name).first()
     if place_type:
+        fields = {}
         if not place_type.geonames_code:
-            PlaceType.objects.filter(pk=place_type.pk).update(geonames_code=code)
-            place_type.geonames_code = code
+            fields["geonames_code"] = code
+        if not place_type.wikidata_id and wikidata_id:
+            fields["wikidata_id"] = wikidata_id
+        if fields:
+            PlaceType.objects.filter(pk=place_type.pk).update(**fields)
+            for field, value in fields.items():
+                setattr(place_type, field, value)
         return place_type
     return PlaceType.objects.create(
-        name=name, geonames_code=code, description=description_for(code)
+        name=name,
+        geonames_code=code,
+        wikidata_id=wikidata_id,
+        description=description_for(code),
     )
 
 
@@ -131,7 +172,7 @@ def plan():
     for place_type in types:
         target = resolve(place_type.name)
         if target is None:
-            rows.append(row_for(place_type, "remove", "", "", None))
+            rows.append(row_for(place_type, "remove", "", "", "", None))
         else:
             groups[target].append(place_type)
     for (name, code), members in groups.items():
@@ -139,17 +180,23 @@ def plan():
         # so a group is only unused if it has neither places nor children
         if not any(m.places or m.children for m in members):
             for place_type in members:
-                rows.append(row_for(place_type, "delete_unused", name, code, None))
+                rows.append(row_for(place_type, "delete_unused", name, code, "", None))
             continue
         keeper = choose_keeper(members, name)
+        # a Wikidata id entered by hand wins over the one from the tables
+        entered = [m.wikidata_id for m in [keeper, *members] if m.wikidata_id]
+        wikidata_id = entered[0] if entered else wikidata_for(name, code)
         for place_type in members:
             if place_type is keeper:
                 continue
-            rows.append(row_for(place_type, "merge", name, code, keeper))
-        if keeper.name == name and keeper.geonames_code == code:
-            rows.append(row_for(keeper, "keep", name, code, None))
-        else:
-            rows.append(row_for(keeper, "rename", name, code, None))
+            rows.append(row_for(place_type, "merge", name, code, "", keeper))
+        unchanged = (keeper.name, keeper.geonames_code, keeper.wikidata_id) == (
+            name,
+            code,
+            wikidata_id,
+        )
+        action = "keep" if unchanged else "update"
+        rows.append(row_for(keeper, action, name, code, wikidata_id, None))
     rows.sort(key=lambda row: (row["new_name"], row["action"], row["type_id"]))
     return rows
 
@@ -162,13 +209,14 @@ def choose_keeper(members, name):
     return min(members, key=lambda t: (-t.places, t.name != name, t.pk))
 
 
-def row_for(place_type, action, new_name, code, keeper):
+def row_for(place_type, action, new_name, code, wikidata_id, keeper):
     return {
         "action": action,
         "type_id": place_type.pk,
         "old_name": place_type.name,
         "new_name": new_name,
         "geonames_code": code,
+        "wikidata_id": wikidata_id,
         "merged_into": keeper.pk if keeper else "",
         "places": place_type.places,
     }
@@ -198,11 +246,12 @@ def apply(rows):
                 )
                 PlaceType.objects.filter(pk=row["type_id"]).delete()
         for row in rows:
-            if row["action"] == "rename":
+            if row["action"] == "update":
                 place_type = PlaceType.objects.get(pk=row["type_id"])
                 fields = {
                     "name": row["new_name"],
                     "geonames_code": row["geonames_code"],
+                    "wikidata_id": row["wikidata_id"],
                 }
                 if row["geonames_code"] and (
                     not place_type.description

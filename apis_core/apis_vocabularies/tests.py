@@ -59,6 +59,22 @@ class PlaceTypeVocabularyTests(TestCase):
             self.assertTrue(row["name"].strip())
             self.assertNotRegex(row["name"], placetypes.GEONAMES_CODE_RE)
 
+    def test_wikidata_ids_in_tables(self):
+        codes = placetypes.feature_codes()
+        with_id = [row for row in codes.values() if row["wikidata"]]
+        self.assertGreater(len(with_id), 650)
+        for row in with_id:
+            self.assertRegex(row["wikidata"], placetypes.WIKIDATA_ID_RE)
+        self.assertEqual(codes["S.THTR"]["wikidata"], "Q24354")
+        self.assertEqual(codes["S.CSTL"]["wikidata"], "Q23413")  # Burg
+        terms = placetypes.pmb_terms()
+        self.assertEqual(terms["Kaffeehaus"], "Q261335")
+        for name, wikidata_id in terms.items():
+            # PMB terms are exactly those GeoNames does not know
+            self.assertEqual(placetypes.resolve(name), (name, ""), name)
+            if wikidata_id:
+                self.assertRegex(wikidata_id, placetypes.WIKIDATA_ID_RE)
+
     def test_aliases_point_into_the_vocabulary(self):
         for alias, target in placetypes.ALIASES.items():
             self.assertNotIn(alias, placetypes.code_by_name(), alias)
@@ -94,6 +110,19 @@ class PlaceTypeVocabularyTests(TestCase):
         self.assertEqual(place_type.geonames_code, "S.THTR")
         self.assertIn("theater", place_type.description)
 
+    def test_save_normalizes_and_checks_wikidata_id(self):
+        theater = PlaceType.objects.create(name="S.THTR")
+        self.assertEqual(theater.wikidata_id, "Q24354")
+        verlag = PlaceType.objects.create(
+            name="Verlag", wikidata_id="http://www.wikidata.org/entity/q2085381"
+        )
+        self.assertEqual(verlag.wikidata_id, "Q2085381")
+        self.assertEqual(verlag.wikidata_url, "https://www.wikidata.org/wiki/Q2085381")
+        with self.assertRaises(ValidationError):
+            PlaceType.objects.create(name="Kino", wikidata_id="Kino")
+        # the same item may stand for more than one type (Bucht, Buchten)
+        PlaceType.objects.create(name="Verlagshaus", wikidata_id="Q2085381")
+
     def test_save_rejects_duplicate_name_and_code(self):
         PlaceType.objects.create(name="Theater", geonames_code="S.THTR")
         with self.assertRaises(ValidationError):
@@ -109,13 +138,17 @@ class PlaceTypeVocabularyTests(TestCase):
 
     def test_type_for_geonames_code(self):
         theater = placetypes.get_place_type_for_geonames_code("S.THTR")
-        self.assertEqual((theater.name, theater.geonames_code), ("Theater", "S.THTR"))
+        self.assertEqual(
+            (theater.name, theater.geonames_code, theater.wikidata_id),
+            ("Theater", "S.THTR", "Q24354"),
+        )
         self.assertEqual(placetypes.get_place_type_for_geonames_code("S.THTR"), theater)
         # an existing type with the German name gets the code
         hotel = PlaceType.objects.create(name="Hotel")
         self.assertEqual(placetypes.get_place_type_for_geonames_code("S.HTL"), hotel)
         hotel.refresh_from_db()
         self.assertEqual(hotel.geonames_code, "S.HTL")
+        self.assertEqual(hotel.wikidata_id, "Q27686")
         self.assertIsNone(placetypes.get_place_type_for_geonames_code(""))
         self.assertEqual(PlaceType.objects.count(), 2)
 
@@ -147,6 +180,10 @@ class PlaceTypeVocabularyTests(TestCase):
         PlaceType.objects.filter(pk=t["Theater (K.THE)"].pk).update(
             parent_class=t["S.BLDG"]
         )
+        # a Wikidata id entered by hand is kept
+        PlaceType.objects.filter(pk=t["Gebäude (K.GBD)"].pk).update(
+            wikidata_id="Q24398318"
+        )
 
         call_command("unify_placetypes", stdout=StringIO())  # dry run
         self.assertEqual(PlaceType.objects.count(), 11)
@@ -154,6 +191,7 @@ class PlaceTypeVocabularyTests(TestCase):
         call_command("unify_placetypes", "--apply", stdout=StringIO())
         theater = PlaceType.objects.get(name="Theater")
         self.assertEqual(theater.geonames_code, "S.THTR")
+        self.assertEqual(theater.wikidata_id, "Q24354")
         self.assertEqual(theater.pk, t["Theater (K.THE)"].pk, "most places wins")
         for place in (burgtheater, volkstheater, josefstadt):
             place.refresh_from_db()
@@ -161,12 +199,16 @@ class PlaceTypeVocabularyTests(TestCase):
         central.refresh_from_db()
         self.assertEqual(central.kind.name, "Kaffeehaus")
         self.assertEqual(central.kind.geonames_code, "")
+        self.assertEqual(central.kind.wikidata_id, "Q261335")
         nowhere.refresh_from_db()
         self.assertIsNone(nowhere.kind)
         wien.refresh_from_db()
-        self.assertEqual((wien.kind.name, wien.kind.geonames_code), ("Ortschaft", "P.PPL"))
+        self.assertEqual(
+            (wien.kind.name, wien.kind.geonames_code), ("Ortschaft", "P.PPL")
+        )
         gebaeude = PlaceType.objects.get(geonames_code="S.BLDG")
         self.assertEqual(gebaeude.name, "Gebäude")
+        self.assertEqual(gebaeude.wikidata_id, "Q24398318")  # entered by hand
         self.assertEqual(theater.parent_class_id, gebaeude.pk)
         self.assertEqual(
             sorted(PlaceType.objects.values_list("name", flat=True)),
@@ -181,10 +223,12 @@ class PlaceTypeVocabularyTests(TestCase):
         self.assertEqual(PlaceType.objects.count(), 4)
 
     def test_autocomplete_finds_name_and_code(self):
-        PlaceType.objects.create(name="Theater", geonames_code="S.THTR")
+        PlaceType.objects.create(
+            name="Theater", geonames_code="S.THTR", wikidata_id="Q24354"
+        )
         PlaceType.objects.create(name="Kaffeehaus")
         url = "/apis/vocabularies/autocomplete/placetype/normal/"
-        for q in ("thea", "THTR"):
+        for q in ("thea", "THTR", "q24354"):
             results = self.client.get(url, {"q": q}).json()["results"]
             self.assertEqual([r["text"] for r in results], ["Theater (S.THTR)"], q)
         results = self.client.get(url, {"q": "kaffee"}).json()["results"]

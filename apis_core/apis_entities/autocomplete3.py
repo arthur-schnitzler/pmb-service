@@ -192,9 +192,11 @@ class GenericVocabulariesAutocomplete(autocomplete.Select2ListView):
         if direct == "normal":
             if not is_relation_vocab:
                 if vocab_model is PlaceType:
-                    # German name or GeoNames feature code (#607)
+                    # German name, GeoNames feature code or Wikidata id (#607)
                     vocab_items = PlaceType.objects.filter(
-                        Q(name__icontains=q) | Q(geonames_code__icontains=q)
+                        Q(name__icontains=q)
+                        | Q(geonames_code__icontains=q)
+                        | Q(wikidata_id__iexact=q)
                     )
                 else:
                     vocab_items = vocab_model.objects.filter(name__icontains=q)

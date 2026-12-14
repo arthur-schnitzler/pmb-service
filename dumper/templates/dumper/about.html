@@ -417,8 +417,11 @@
     <p>Ortstypen stammen aus einem einzigen, deutschsprachigen Vokabular. Wo
         <a href="https://www.geonames.org/export/codes.html">Geonames</a> den Ortstyp kennt,
         ist zusätzlich der Geonames-Feature-Code hinterlegt (z.&nbsp;B. „Theater“ – <code>S.THTR</code>).
-        Bei der Eingabe kann nach dem deutschen Namen oder nach dem Code gesucht werden.
-        Einige Ortstypen, die Geonames nicht kennt (etwa „Kaffeehaus“ oder „Verlag“), haben keinen Code.
+        Zusätzlich verweist jeder Ortstyp, soweit möglich, auf das passende Item in
+        <a href="https://www.wikidata.org">Wikidata</a> (z.&nbsp;B. „Theater“ – <code>Q24354</code>).
+        Bei der Eingabe kann nach dem deutschen Namen, dem Geonames-Code oder der Wikidata-ID gesucht werden.
+        Ortstypen, die Geonames nicht kennt (etwa „Kaffeehaus“ oder „Verlag“), haben keinen Geonames-Code,
+        meist aber eine Wikidata-ID (Kaffeehaus: <code>Q261335</code>).
         Beim Import aus Geonames wird der Ortstyp automatisch zugeordnet.
     </p>
     <p>Für Orte sollte nach Möglichkeit eine Geonames-URI vorhanden sein.</p>

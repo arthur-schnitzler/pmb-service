@@ -2,8 +2,8 @@
 
 GeoNames codes ("S.THTR"), the former PMB vocabulary ("Theater (K.THE)")
 and free terms ("Theater") become one type "Theater" with the GeoNames
-feature code S.THTR. Places are moved to the surviving type. Types no
-place uses are deleted. The rules are in ``apis_vocabularies.placetypes``.
+feature code S.THTR and the Wikidata id Q24354. Places are moved to the
+surviving type. Types no place uses are deleted. The rules are in ``apis_vocabularies.placetypes``.
 
 Examples:
 
@@ -26,6 +26,7 @@ CSV_FIELDS = [
     "old_name",
     "new_name",
     "geonames_code",
+    "wikidata_id",
     "merged_into",
     "places",
 ]
@@ -34,7 +35,7 @@ CSV_FIELDS = [
 class Command(BaseCommand):
     help = (
         "Merges the place types into one German vocabulary with GeoNames "
-        "feature codes. Dry run unless --apply is given."
+        "feature codes and Wikidata ids. Dry run unless --apply is given."
     )
 
     def add_arguments(self, parser):

@@ -66,7 +66,7 @@
         </tr>
         <tr>
             <th class="w-25">Ortstyp</th>
-            <td>{{ object.kind|default:"" }}{% if object.kind.geonames_code %} <small>(GeoNames: {{ object.kind.geonames_code }})</small>{% endif %}</td>
+            <td>{{ object.kind|default:"" }}{% if object.kind.geonames_code %} <small>(GeoNames: {{ object.kind.geonames_code }})</small>{% endif %}{% if object.kind.wikidata_id %} <small>(Wikidata: <a href="{{ object.kind.wikidata_url }}">{{ object.kind.wikidata_id }}</a>)</small>{% endif %}</td>
         </tr>
         {% if object.start_date_written or object.end_date_written %}
         <tr>
