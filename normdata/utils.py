@@ -1,5 +1,5 @@
 import requests
-from acdh_geonames_utils.gn_client import gn_as_object
+from acdh_geonames_utils.gn_client import NS_MAP, gn_as_object, sanitize_rdf_url
 from acdh_id_reconciler import geonames_to_wikidata, gnd_to_wikidata
 from acdh_wikidata_pyutils import (
     WikiDataEntity,
@@ -12,6 +12,7 @@ from django.conf import settings
 from django.core.exceptions import ObjectDoesNotExist
 from django.db.utils import IntegrityError
 from icecream import ic
+from lxml import etree
 from pylobid.pylobid import PyLobidOrg, PyLobidPerson, PyLobidPlace, PyLobidWork
 
 from apis_core.apis_entities.models import Institution, Person, Place, Work
@@ -26,7 +27,12 @@ from apis_core.apis_vocabularies.models import (
     PersonPlaceRelation,
     PersonWorkRelation,
 )
-from apis_core.apis_vocabularies.placetypes import get_place_type_for_geonames_code
+from apis_core.apis_vocabularies.placetypes import (
+    get_place_type_for_geonames_code,
+    get_place_type_for_wikidata_ids,
+)
+
+GEONAMES_TIMEOUT = 10  # seconds; gn_as_object waits forever
 
 DOMAIN_MAPPING = settings.DOMAIN_MAPPING
 BIRTH_REL = settings.BIRTH_REL
@@ -196,7 +202,64 @@ def get_or_create_place_from_geonames(uri):
         return entity
 
 
-def get_or_create_place_from_wikidata(uri):
+def geonames_feature_code(uri):
+    """the GeoNames feature code ("S.THTR") of a GeoNames URI"""
+    response = requests.get(sanitize_rdf_url(uri), timeout=GEONAMES_TIMEOUT)
+    response.raise_for_status()
+    doc = etree.fromstring(response.content)
+    return doc.xpath(".//gn:featureCode/@rdf:resource", namespaces=NS_MAP)[0].split(
+        "#"
+    )[1]
+
+
+def wikidata_instance_of_ids(claims):
+    """The ids of the "instance of" (P31) values of a Wikidata item:
+    statements with rank "preferred" first, "deprecated" ones left out."""
+    ranked = []
+    for statement in claims.get("P31", []):
+        if statement.get("rank") == "deprecated":
+            continue
+        try:
+            value = statement["mainsnak"]["datavalue"]["value"]["id"]
+        except KeyError, TypeError:
+            continue
+        ranked.append((statement.get("rank") != "preferred", value))
+    return [value for _, value in sorted(ranked, key=lambda x: x[0])]
+
+
+def place_type_from_wikidata(wd_entity):
+    """The place type for a Wikidata place (#607): the one of its GeoNames
+    feature code if the item links to GeoNames (P1566) – GeoNames gives
+    exactly one, precise for settlements –, otherwise the one matching its
+    "instance of" (P31) values – buildings and institutions (theatres,
+    coffee houses, hotels) seldom have a GeoNames link. None if neither."""
+    if wd_entity.geonames_uri:
+        try:
+            code = geonames_feature_code(wd_entity.geonames_uri)
+            place_type = get_place_type_for_geonames_code(code)
+            if place_type:
+                return place_type
+        except Exception as e:
+            ic(e)
+    claims = wd_entity.entity.attributes.get("claims", {})
+    return get_place_type_for_wikidata_ids(wikidata_instance_of_ids(claims))
+
+
+def set_missing_place_type(entity, wd_entity, place_type=None):
+    """Gives a place without type the given one or the one from Wikidata.
+    A type already set (maybe by hand) is never replaced."""
+    if entity.kind_id:
+        return entity
+    place_type = place_type or place_type_from_wikidata(wd_entity)
+    if place_type:
+        entity.kind = place_type
+        entity.save()
+    return entity
+
+
+def get_or_create_place_from_wikidata(uri, place_type=None):
+    """``place_type``: known from elsewhere (e.g. the GeoNames URI the import
+    started with); otherwise it is taken from Wikidata."""
     try:
         entity = Uri.objects.get(uri=uri).entity
         entity = Place.objects.get(id=entity.id)
@@ -208,16 +271,17 @@ def get_or_create_place_from_wikidata(uri):
             entity = Uri.objects.get(uri=wd_entity.geonames_uri).entity
             entity = Place.objects.get(id=entity.id)
             add_uri_to_entity(entity, uri, "wikidata")
-            return entity
+            return set_missing_place_type(entity, wd_entity, place_type)
         except ObjectDoesNotExist:
             try:
                 entity = Uri.objects.get(uri=wd_entity.gnd_uri).entity
                 entity = Place.objects.get(id=entity.id)
                 add_uri_to_entity(entity, uri, "wikidata")
-                return entity
+                return set_missing_place_type(entity, wd_entity, place_type)
             except ObjectDoesNotExist:
                 apis_entity = wd_entity.get_apis_entity()
                 entity = Place.objects.create(**apis_entity)
+                set_missing_place_type(entity, wd_entity, place_type)
                 Uri.objects.create(
                     uri=get_normalized_uri(uri),
                     domain="wikidata",
@@ -596,10 +660,9 @@ def import_from_normdata(raw_url, entity_type):
             return entity
         except ObjectDoesNotExist:
             if entity_type == "place":
-                entity = get_or_create_place_from_wikidata(wikidata_url)
-                if place_type:
-                    entity.kind = place_type
-                    entity.save()
+                entity = get_or_create_place_from_wikidata(
+                    wikidata_url, place_type=place_type or None
+                )
             elif entity_type == "person":
                 entity = get_or_create_person_from_wikidata(wikidata_url)
             elif entity_type == "work":

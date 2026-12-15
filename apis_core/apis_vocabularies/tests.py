@@ -278,3 +278,22 @@ class PlaceTypeVocabularyTests(TestCase):
             self.assertEqual([r["text"] for r in results], ["Theater (S.THTR)"], q)
         results = self.client.get(url, {"q": "kaffee"}).json()["results"]
         self.assertEqual([r["text"] for r in results], ["Kaffeehaus"])
+
+    def test_type_for_wikidata_ids(self):
+        restaurant = PlaceType.objects.create(name="S.REST")  # Q11707
+        kaffeehaus = PlaceType.objects.create(name="Kaffeehaus", wikidata_id="Q261335")
+        burg = PlaceType.objects.create(name="S.CSTL")  # Q23413
+        palast = PlaceType.objects.create(name="S.PAL")  # Q16560
+        find = placetypes.get_place_type_for_wikidata_ids
+        self.assertEqual(find(["Q11707"]), restaurant)
+        # PMB's own types are more specific than GeoNames ones
+        self.assertEqual(find(["Q11707", "Q261335"]), kaffeehaus)
+        # then the order of the ids
+        self.assertEqual(find(["Q16560", "Q23413"]), palast)
+        self.assertEqual(find(["http://www.wikidata.org/entity/Q23413"]), burg)
+        # then the number of places: one item, two types (Bucht, Buchten)
+        PlaceType.objects.create(name="Gasthaus", wikidata_id="Q261335")
+        Place.objects.create(name="Café Central", kind=kaffeehaus)
+        self.assertEqual(find(["Q261335"]), kaffeehaus)
+        self.assertIsNone(find(["Q5"]))
+        self.assertIsNone(find([]))

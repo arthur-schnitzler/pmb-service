@@ -156,6 +156,34 @@ def get_place_type_for_geonames_code(code):
     )
 
 
+def get_place_type_for_wikidata_ids(wikidata_ids):
+    """The place type for the "instance of" (P31) values of a Wikidata item.
+
+    ``wikidata_ids`` come in order of preference. Of the place types whose
+    Wikidata id is among them, PMB's own types (no GeoNames code, e.g.
+    Kaffeehaus or Schloss) win over GeoNames types (Restaurant, Burg): they
+    exist because GeoNames is too coarse. Then the order of the ids counts,
+    then the number of places. Returns None if no place type matches.
+    """
+    from apis_core.apis_vocabularies.models import PlaceType
+
+    ids = list(dict.fromkeys(normalize_wikidata_id(x) for x in wikidata_ids))
+    ids = [x for x in ids if x]
+    candidates = PlaceType.objects.filter(wikidata_id__in=ids).annotate(
+        places=Count("place")
+    )
+    return min(
+        candidates,
+        key=lambda t: (
+            bool(t.geonames_code),
+            ids.index(t.wikidata_id),
+            -t.places,
+            t.pk,
+        ),
+        default=None,
+    )
+
+
 def plan():
     """Planned changes as a list of dicts, one per existing place type."""
     from apis_core.apis_vocabularies.models import PlaceType
