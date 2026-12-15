@@ -12,8 +12,10 @@ from apis_core.apis_relations.models import PersonWork
 from apis_core.apis_vocabularies.models import PlaceType
 from normdata.utils import (
     GEONAMES_TIMEOUT,
+    WIKIDATA_IDS_PER_REQUEST,
     apply_preferred_labels,
     fetch_image_safely,
+    fetch_wikidata_claims,
     geonames_feature_code,
     get_gender_from_pylobid,
     get_or_create_org_from_wikidata,
@@ -24,7 +26,9 @@ from normdata.utils import (
     get_or_create_work_from_gnd,
     import_from_normdata,
     pick_wikidata_label,
+    place_type_from_claims,
     place_type_from_wikidata,
+    wikidata_geonames_uri,
     wikidata_instance_of_ids,
 )
 
@@ -282,6 +286,10 @@ GN_RDF = b"""<?xml version="1.0" encoding="UTF-8"?>
 </rdf:RDF>"""
 
 
+def gn_snak(gn_id):
+    return {"snaktype": "value", "datavalue": {"value": gn_id, "type": "string"}}
+
+
 class PlaceTypeFromWikidataTestCase(TestCase):
     """Wikidata imports give places a type (#607)"""
 
@@ -347,6 +355,82 @@ class PlaceTypeFromWikidataTestCase(TestCase):
             side_effect=requests.exceptions.Timeout,
         ):
             self.assertEqual(place_type_from_wikidata(wd_entity), self.theater)
+
+    def test_geonames_uri_from_claims(self):
+        claims = {
+            "P1566": [
+                {"rank": "deprecated", "mainsnak": gn_snak("1")},
+                {"rank": "normal", "mainsnak": {"snaktype": "novalue"}},
+                {"rank": "normal", "mainsnak": gn_snak("2761369")},
+            ]
+        }
+        self.assertEqual(
+            wikidata_geonames_uri(claims), "https://www.geonames.org/2761369"
+        )
+        self.assertIsNone(wikidata_geonames_uri({}))
+
+    def test_geonames_from_claims_first(self):
+        claims = {
+            "P1566": [{"mainsnak": gn_snak("2761369")}],
+            "P31": [statement("Q24354")],
+        }
+        with mock.patch(
+            "normdata.utils.geonames_feature_code", return_value="P.PPLC"
+        ) as code:
+            place_type = place_type_from_claims(claims)
+        code.assert_called_once_with("https://www.geonames.org/2761369")
+        self.assertEqual(place_type.geonames_code, "P.PPLC")
+
+    def test_fetch_wikidata_claims(self):
+        ids = [f"Q{i}" for i in range(1, WIKIDATA_IDS_PER_REQUEST + 3)]
+        answers = [
+            {
+                "entities": {
+                    "Q1": {"id": "Q1", "claims": {"P31": [statement("Q5")]}},
+                    "Q2": {"id": "Q2", "missing": ""},
+                    "Q99": {"id": "Q99", "claims": {}, "redirects": {"from": "Q3"}},
+                }
+            },
+            {"entities": {}},
+        ]
+        with mock.patch(
+            "normdata.utils.get_json_with_retry", side_effect=answers
+        ) as get:
+            claims = fetch_wikidata_claims(ids + ["Q1", None])
+        self.assertEqual(get.call_count, 2)
+        self.assertIn("ids=Q1|Q2|", get.call_args_list[0].args[0])
+        self.assertIn(
+            f"ids=Q{WIKIDATA_IDS_PER_REQUEST + 1}|", get.call_args_list[1].args[0]
+        )
+        self.assertEqual(claims, {"Q1": {"P31": [statement("Q5")]}, "Q3": {}})
+        with mock.patch("normdata.utils.get_json_with_retry") as get:
+            self.assertEqual(fetch_wikidata_claims(["", "wiki", "Q0"]), {})
+        get.assert_not_called()
+
+    def test_fetch_wikidata_claims_unknown_id(self):
+        # one id Wikidata doesn't know fails the whole request
+        answers = [
+            {"error": {"code": "no-such-entity", "id": "Q999999999999"}},
+            {"entities": {"Q1": {"id": "Q1", "claims": {}}}},
+        ]
+        with mock.patch(
+            "normdata.utils.get_json_with_retry", side_effect=answers
+        ) as get:
+            claims = fetch_wikidata_claims(["Q999999999999", "Q1"])
+        self.assertTrue(
+            get.call_args.args[0].endswith("ids=Q1&props=claims&format=json")
+        )
+        self.assertEqual(claims, {"Q1": {}})
+        with mock.patch(
+            "normdata.utils.get_json_with_retry", return_value={"error": {}}
+        ):
+            self.assertEqual(fetch_wikidata_claims(["Q1"]), {})
+        unknown = {"error": {"code": "no-such-entity", "id": "Q999999999999"}}
+        with mock.patch(
+            "normdata.utils.get_json_with_retry", return_value=unknown
+        ) as get:
+            self.assertEqual(fetch_wikidata_claims(["Q999999999999"]), {})
+        get.assert_called_once()
 
     def test_instance_of_without_geonames(self):
         # Café Griensteidl: restaurant and coffee house -> PMB's own type wins

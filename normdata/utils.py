@@ -28,11 +28,17 @@ from apis_core.apis_vocabularies.models import (
     PersonWorkRelation,
 )
 from apis_core.apis_vocabularies.placetypes import (
+    WIKIDATA_ID_RE,
     get_place_type_for_geonames_code,
     get_place_type_for_wikidata_ids,
 )
 
 GEONAMES_TIMEOUT = 10  # seconds; gn_as_object waits forever
+WIKIDATA_CLAIMS_EP = (
+    "https://www.wikidata.org/w/api.php?action=wbgetentities"
+    "&ids={}&props=claims&format=json"
+)
+WIKIDATA_IDS_PER_REQUEST = 50  # the most wbgetentities takes
 
 DOMAIN_MAPPING = settings.DOMAIN_MAPPING
 BIRTH_REL = settings.BIRTH_REL
@@ -227,22 +233,66 @@ def wikidata_instance_of_ids(claims):
     return [value for _, value in sorted(ranked, key=lambda x: x[0])]
 
 
-def place_type_from_wikidata(wd_entity):
-    """The place type for a Wikidata place (#607): the one of its GeoNames
-    feature code if the item links to GeoNames (P1566) – GeoNames gives
-    exactly one, precise for settlements –, otherwise the one matching its
-    "instance of" (P31) values – buildings and institutions (theatres,
-    coffee houses, hotels) seldom have a GeoNames link. None if neither."""
-    if wd_entity.geonames_uri:
+def wikidata_geonames_uri(claims):
+    """The GeoNames URI (P1566) of a Wikidata item, None if it has none."""
+    for statement in claims.get("P1566", []):
+        if statement.get("rank") == "deprecated":
+            continue
         try:
-            code = geonames_feature_code(wd_entity.geonames_uri)
+            gn_id = statement["mainsnak"]["datavalue"]["value"]
+        except KeyError, TypeError:
+            continue
+        return f"https://www.geonames.org/{gn_id}"
+    return None
+
+
+def fetch_wikidata_claims(wikidata_ids):
+    """{wikidata id: claims} for the given ids, WIKIDATA_IDS_PER_REQUEST
+    items per request. Ids Wikidata doesn't know are left out."""
+    wikidata_ids = [
+        x for x in dict.fromkeys(wikidata_ids) if x and WIKIDATA_ID_RE.match(x)
+    ]
+    claims = {}
+    for i in range(0, len(wikidata_ids), WIKIDATA_IDS_PER_REQUEST):
+        batch = wikidata_ids[i : i + WIKIDATA_IDS_PER_REQUEST]
+        while batch:
+            data = get_json_with_retry(WIKIDATA_CLAIMS_EP.format("|".join(batch)))
+            # one unknown id ("no-such-entity") fails the whole request
+            bad_id = data.get("error", {}).get("id")
+            if bad_id not in batch:
+                break
+            batch.remove(bad_id)
+        for key, value in data.get("entities", {}).items():
+            if "claims" in value:
+                key = value.get("redirects", {}).get("from", key)
+                claims[key] = value["claims"]
+    return claims
+
+
+def place_type_from_claims(claims, geonames_uri=None):
+    """The place type for a place (#607): the one of its GeoNames feature
+    code if there is a GeoNames URI – the given one or the item's (P1566);
+    GeoNames gives exactly one, precise for settlements –, otherwise the one
+    matching its "instance of" (P31) values – buildings and institutions
+    (theatres, coffee houses, hotels) seldom have a GeoNames link. None if
+    neither."""
+    geonames_uri = geonames_uri or wikidata_geonames_uri(claims)
+    if geonames_uri:
+        try:
+            code = geonames_feature_code(geonames_uri)
             place_type = get_place_type_for_geonames_code(code)
             if place_type:
                 return place_type
         except Exception as e:
             ic(e)
-    claims = wd_entity.entity.attributes.get("claims", {})
     return get_place_type_for_wikidata_ids(wikidata_instance_of_ids(claims))
+
+
+def place_type_from_wikidata(wd_entity):
+    """The place type for a Wikidata place, see place_type_from_claims."""
+    return place_type_from_claims(
+        wd_entity.entity.attributes.get("claims", {}), wd_entity.geonames_uri
+    )
 
 
 def set_missing_place_type(entity, wd_entity, place_type=None):

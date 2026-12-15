@@ -422,7 +422,7 @@
         Bei der Eingabe kann nach dem deutschen Namen, dem Geonames-Code oder der Wikidata-ID gesucht werden.
         Ortstypen, die Geonames nicht kennt (etwa „Kaffeehaus“ oder „Verlag“), haben keinen Geonames-Code,
         meist aber eine Wikidata-ID (Kaffeehaus: <code>Q261335</code>).
-        Beim Import aus Geonames oder Wikidata wird der Ortstyp automatisch zugeordnet: über den Geonames-Code, sonst über die Angabe „ist ein“ (P31) in Wikidata. Ein schon gesetzter Ortstyp wird dabei nicht überschrieben.
+        Beim Import aus Geonames oder Wikidata wird der Ortstyp automatisch zugeordnet: über den Geonames-Code, sonst über die Angabe „ist ein“ (P31) in Wikidata. Ein schon gesetzter Ortstyp wird dabei nicht überschrieben. Orte ohne Ortstyp, die einen Geonames- oder Wikidata-Link haben, erhalten ihn nachträglich in einem nächtlichen Durchlauf (bis zu 250 Orte pro Nacht).
     </p>
     <p>Für Orte sollte nach Möglichkeit eine Geonames-URI vorhanden sein.</p>
     <h3>Beziehungen</h3>
