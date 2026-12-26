@@ -75,6 +75,20 @@ To connect a new project:
 2. run `python3 process_list_xml.py` after the data was fetched (it writes the CSV from the project's `list*.xml`, the diff is done by the PMB) and commit the CSV
 3. add the project to `PMB_URI_SOURCES` and check it with `--dry-run` first
 
+## statistics API
+
+Read-only endpoints below `/apis/api/stats/` that answer statistical questions, e.g. for an MCP server. `/apis/api/stats/docs/` is an interactive documentation (Swagger UI), `/apis/api/stats/schema/` the same as OpenAPI for machines, `/apis/api/stats/vocabulary/?type=event&q=film` finds ids and names of relation types, kinds and professions.
+
+| question | request |
+|---|---|
+| How many persons were born in Linz in the 19th century? | `counts/person/?related_to=332&relation_type=88&start_year_from=1801&start_year_to=1900` |
+| Who has the most children? | `rankings/personperson/?relation_type=1109&rank=source` |
+| Did Schnitzler go to the cinema more often than to the theatre? | `entities/2121/relations/?related_type=event&group_by=related_kind` |
+
+* types given as filter include their subtypes, unless `include_subtypes=false` is set (e.g. rehearsals are a subtype of `Theateraufführung`)
+* unknown parameters or types are answered with `400`
+* to protect the database, slow queries are cancelled and only a few requests run at the same time, all others get a `503` with `Retry-After`; answers are cached. The limits can be set with the env variables `STATS_TIMEOUT_MS` (default `5000`), `STATS_MAX_CONCURRENT` (`3`, over all gunicorn workers) and `STATS_CACHE_SECONDS` (`600`)
+
 ## set up new instance
 
 in order to avoid errors on a new instance you'll need to set an environment variable `PMB_NEW=whatever`. After you run the inital `python manage.py migrate` you should `unset PMB_NEW`

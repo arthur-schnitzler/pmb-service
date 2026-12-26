@@ -41,6 +41,8 @@ INSTALLED_APPS = [
     "django.contrib.messages",
     "django.contrib.staticfiles",
     "rest_framework",
+    "drf_spectacular",
+    "drf_spectacular_sidecar",
     "csvexport",
     "tinymce",
     "browsing",
@@ -57,6 +59,7 @@ INSTALLED_APPS = [
     "apis_core.apis_vocabularies",
     "apis_core.apis_labels",
     "apis_core.apis_tei",
+    "apis_core.apis_stats",
     "normdata",
     "dumper",
     "network",
@@ -80,6 +83,35 @@ MIDDLEWARE = [
 REST_FRAMEWORK = {
     "DEFAULT_PAGINATION_CLASS": "rest_framework.pagination.LimitOffsetPagination",
     "PAGE_SIZE": 20,
+    "DEFAULT_SCHEMA_CLASS": "drf_spectacular.openapi.AutoSchema",
+}
+
+SPECTACULAR_SETTINGS = {
+    # serve Swagger UI from the own static files instead of a CDN
+    "SWAGGER_UI_DIST": "SIDECAR",
+    "SWAGGER_UI_FAVICON_HREF": "SIDECAR",
+    "SWAGGER_UI_SETTINGS": {
+        "deepLinking": True,
+        "tryItOutEnabled": True,
+        "displayRequestDuration": True,
+        "defaultModelsExpandDepth": -1,
+    },
+}
+
+# Limits of the public stats endpoints, see apis_core/apis_stats/guard.py
+STATS_TIMEOUT_MS = int(os.environ.get("STATS_TIMEOUT_MS", "5000"))
+# requests running at the same time, over all gunicorn workers
+STATS_MAX_CONCURRENT = int(os.environ.get("STATS_MAX_CONCURRENT", "3"))
+STATS_CACHE_SECONDS = int(os.environ.get("STATS_CACHE_SECONDS", "600"))
+
+CACHES = {
+    "default": {"BACKEND": "django.core.cache.backends.locmem.LocMemCache"},
+    # one per gunicorn worker
+    "stats": {
+        "BACKEND": "django.core.cache.backends.locmem.LocMemCache",
+        "LOCATION": "stats",
+        "OPTIONS": {"MAX_ENTRIES": 500},
+    },
 }
 
 ROOT_URLCONF = "pmb.urls"

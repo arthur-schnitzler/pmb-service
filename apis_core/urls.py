@@ -43,6 +43,10 @@ else:
             GenericEntitiesAutocomplete.as_view(),
             name="network-ac",
         ),
+        path(
+            "api/stats/",
+            include("apis_core.apis_stats.urls", namespace="apis_stats"),
+        ),
         path("gnd-beacon/", beacon, name="beacon"),
         path(
             "wikidata-beacon/",
