@@ -77,14 +77,20 @@ To connect a new project:
 
 ## statistics API
 
-Read-only endpoints below `/apis/api/stats/` that answer statistical questions, e.g. for an MCP server. `/apis/api/stats/docs/` is an interactive documentation (Swagger UI), `/apis/api/stats/schema/` the same as OpenAPI for machines, `/apis/api/stats/vocabulary/?type=event&q=film` finds ids and names of relation types, kinds and professions.
+Read-only endpoints below `/apis/api/stats/` that answer statistical questions and return the entities and relations behind the numbers, e.g. for an MCP server. `/apis/api/stats/docs/` is an interactive documentation (Swagger UI), `/apis/api/stats/schema/` the same as OpenAPI for machines, `/apis/api/stats/vocabulary/?type=event&q=film` finds ids and names of relation types, kinds and professions.
 
 | question | request |
 |---|---|
 | How many persons were born in Linz in the 19th century? | `counts/person/?related_to=332&relation_type=88&start_year_from=1801&start_year_to=1900` |
 | Who has the most children? | `rankings/personperson/?relation_type=1109&rank=source` |
 | Did Schnitzler go to the cinema more often than to the theatre? | `entities/2121/relations/?related_type=event&group_by=related_kind` |
+| Which films did Schnitzler see in 1922? | `entities/2121/relations/list/?related_type=event&related_kind=Filmvorführung&year_from=1922&year_to=1922&include=work` |
+| Which persons were born in Linz in the 19th century? | `list/person/` with the same parameters as `counts/person/` |
+| Which id has Olga Schnitzler, née Gussmann? | `search/?q=Olga Gussmann` |
+| Who is 2121? | `entities/2121/` |
 
+* lists are paginated with `limit` (at most 100) and `offset`; `include=<entity type>` adds the entities of this type that are related to each listed entity, e.g. the films shown at an event
+* `search/` looks for all words in names, first names and alternative names (birth names, pseudonyms, ...)
 * types given as filter include their subtypes, unless `include_subtypes=false` is set (e.g. rehearsals are a subtype of `Theateraufführung`)
 * unknown parameters or types are answered with `400`
 * to protect the database, slow queries are cancelled and only a few requests run at the same time, all others get a `503` with `Retry-After`; answers are cached. The limits can be set with the env variables `STATS_TIMEOUT_MS` (default `5000`), `STATS_MAX_CONCURRENT` (`3`, over all gunicorn workers) and `STATS_CACHE_SECONDS` (`600`)

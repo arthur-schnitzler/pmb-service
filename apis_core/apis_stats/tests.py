@@ -8,8 +8,10 @@ from django.test.utils import CaptureQueriesContext
 from django.urls import reverse
 from drf_spectacular.validation import validate_schema
 
-from apis_core.apis_entities.models import Event, Person, Place
+from apis_core.apis_entities.models import Event, Person, Place, Work
+from apis_core.apis_labels.models import Label
 from apis_core.apis_relations.models import (
+    EventWork,
     PersonEvent,
     PersonPerson,
     PersonPlace,
@@ -18,6 +20,8 @@ from apis_core.apis_relations.models import (
 from apis_core.apis_stats.guard import LOCK_NAMESPACE, StatsTimeout, run_guarded
 from apis_core.apis_vocabularies.models import (
     EventType,
+    EventWorkRelation,
+    LabelType,
     PersonEventRelation,
     PersonPersonRelation,
     PersonPlaceRelation,
@@ -247,6 +251,172 @@ class StatsTestCase(TestCase):
         places = next(x for x in data["results"] if x["related_type"] == "place")
         self.assertEqual((places["relations"], places["entities"]), (2, 1))
 
+    # search
+
+    def search(self, q, **params):
+        data = self.get("search/", q=q, **params)
+        self.assertEqual(data["total"], len(data["results"]))
+        return [x["id"] for x in data["results"]]
+
+    def test_search(self):
+        olga = Person.objects.create(name="Schnitzler", first_name="Olga")
+        arthur = Person.objects.create(name="Schnitzler", first_name="Arthur")
+        letter = Work.objects.create(name="Brief an Arthur Schnitzler")
+        birth_name = LabelType.objects.create(name="Person_Geburtsname_Nachname")
+        link = LabelType.objects.create(name="Werk_Link")
+        Label.objects.create(temp_entity=olga, label="Gussmann", label_type=birth_name)
+        Label.objects.create(temp_entity=letter, label="gussmann.at", label_type=link)
+
+        self.assertEqual(self.search("schnitzler"), [olga.pk, arthur.pk, letter.pk])
+        for q in ("Arthur Schnitzler", "Schnitzler, Arthur"):
+            self.assertEqual(self.search(q), [arthur.pk, letter.pk], q)
+        self.assertEqual(self.search("Arthur Schnitzler", type="work"), [letter.pk])
+        # words from different names, links are no names
+        self.assertEqual(self.search("Olga Gussmann"), [olga.pk])
+        self.assertEqual(self.search("Gussmann"), [olga.pk])
+        self.assertEqual(self.search("100%"), [])
+        found = self.get("search/", q="Gussmann")["results"][0]
+        self.assertEqual(found["label"], "Schnitzler, Olga")
+        self.assertEqual(found["alternative_names"], ["Gussmann"])
+
+    def test_search_order(self):
+        works = [
+            Work.objects.create(name=x)
+            for x in ("Der Reigen", "Reigen II", "Zehn Dialoge", "Reigen")
+        ]
+        Label.objects.create(temp_entity=works[2], label="Reigen")
+        self.assertEqual(self.search("reigen"), [works[i].pk for i in (3, 2, 1, 0)])
+
+    def test_search_pages(self):
+        pages = [self.get("search/", q="Event", limit=2, offset=i) for i in (0, 2, 4)]
+        self.assertEqual([x["truncated"] for x in pages], [True, True, False])
+        ids = [x["id"] for page in pages for x in page["results"]]
+        self.assertEqual(len(set(ids)), 5)
+        self.assertEqual(self.get("search/", q="Event", offset=9)["results"], [])
+
+    # details
+
+    def test_entity_details(self):
+        Label.objects.create(temp_entity=self.berta, label="Bertha")
+        data = self.get(f"entities/{self.berta.pk}/")
+        self.assertEqual((data["label"], data["type"]), ("Berta", "person"))
+        self.assertEqual(data["start_date"], "1900-12-31")
+        self.assertEqual(
+            data["professions"], [{"id": self.poet.pk, "name": "Lyrikerin"}]
+        )
+        self.assertEqual(data["alternative_names"], [{"name": "Bertha", "type": None}])
+        data = self.get(f"entities/{self.linz.pk}/")
+        self.assertEqual((data["type"], data["professions"]), ("place", []))
+
+    # lists
+
+    def test_list_matches_counts(self):
+        params = {
+            "related_to": self.linz.pk,
+            "relation_type": self.born.pk,
+            "start_year_from": 1801,
+            "start_year_to": 1900,
+        }
+        data = self.get("list/person/", **params)
+        self.assertEqual(
+            [x["id"] for x in data["results"]], [self.anna.pk, self.berta.pk]
+        )
+        counts = self.get("counts/person/", **params)
+        for key in ("total", "undated", "filters"):
+            self.assertEqual(data[key], counts[key], key)
+
+    def test_list_pages(self):
+        ids = []
+        for offset in (0, 2, 4):
+            data = self.get("list/person/", limit=2, offset=offset)
+            ids += [x["id"] for x in data["results"]]
+            self.assertEqual(data["truncated"], offset < 4)
+        # by date, undated last
+        people = (self.anna, self.emil, self.berta, self.carl, self.dora)
+        self.assertEqual(ids, [x.pk for x in people])
+
+    def test_which_films(self):
+        film = Work.objects.create(name="Erotikon")
+        shows = EventWorkRelation.objects.create(name="ist Aufführung von")
+        events = {x.name: x for x in Event.objects.all()}
+        EventWork.objects.create(
+            related_event=events["Event 3"], related_work=film, relation_type=shows
+        )
+        path = f"entities/{self.anna.pk}/relations/list/"
+        params = {"related_type": "event", "include": "work"}
+        data = self.get(path, related_kind="Filmvorführung", year_from=1893, **params)
+        self.assertEqual((data["total"], data["truncated"]), (1, False))
+        relation = data["results"][0]
+        self.assertEqual(relation["relation_type"]["name"], "teilnehmend")
+        self.assertEqual(relation["start_date_written"], "1893")
+        self.assertEqual(relation["entity"]["kind"], "Filmvorführung")
+        self.assertEqual(relation["included"]["total"], 1)
+        included = relation["included"]["results"][0]
+        self.assertEqual(included["entity"]["label"], "Erotikon")
+        self.assertEqual(included["relation_type"]["name"], "ist Aufführung von")
+
+        # events without a work
+        data = self.get(path, **params)
+        self.assertEqual(
+            [x["included"]["total"] for x in data["results"]], [0, 0, 0, 1, 0]
+        )
+        self.assertIsNone(self.get(path)["results"][0]["included"])
+        data = self.get("list/event/", kind="Filmvorführung", include="work")
+        self.assertEqual(data["results"][0]["included"]["total"], 1)
+
+    def test_included_is_limited(self):
+        with mock.patch("apis_core.apis_stats.queries.MAX_INCLUDED", 2):
+            data = self.get("list/place/", include="person", related_to=self.anna.pk)[
+                "results"
+            ][0]["included"]
+        self.assertEqual((data["total"], len(data["results"])), (6, 2))
+
+    def test_included_directions(self):
+        data = self.get("list/person/", include="person", related_to=self.dora.pk)
+        berta = data["results"][0]["included"]
+        self.assertEqual(
+            {
+                (x["relation_type"]["name"], x["entity"]["label"])
+                for x in berta["results"]
+            },
+            {
+                ("ist Elternteil von", "Dora"),
+                ("ist Kind von", "Anna"),
+                ("ist Kind von", "Emil"),
+            },
+        )
+        self.assertEqual(berta["total"], 3)
+
+    def test_list_relations(self):
+        path = f"entities/{self.berta.pk}/relations/"
+        data = self.get(f"{path}list/", related_type="person")
+        self.assertEqual(
+            [
+                (x["relation_type"]["name"], x["entity"]["label"])
+                for x in data["results"]
+            ],
+            [
+                ("ist Kind von", "Anna"),
+                ("ist Kind von", "Emil"),
+                ("ist Elternteil von", "Dora"),
+            ],
+        )
+        # over several relation tables
+        path = f"entities/{self.anna.pk}/relations/"
+        ids = []
+        for offset in range(0, 10, 3):
+            page = self.get(f"{path}list/", limit=3, offset=offset)
+            ids += [x["id"] for x in page["results"]]
+        self.assertEqual(len(set(ids)), self.get(path)["total"])
+        self.assertEqual(page["total"], len(ids))
+
+    def test_undated_relations(self):
+        base = f"entities/{self.anna.pk}/relations/"
+        for path in (base, f"{base}list/"):
+            data = self.get(path, year_from=1891)
+            self.assertEqual((data["total"], data["undated"]), (4, 5))
+            self.assertIsNone(self.get(path)["undated"])
+
     # vocabulary
 
     def test_vocabulary(self):
@@ -300,6 +470,14 @@ class StatsTestCase(TestCase):
             (anna, {"relation_type": "hansi"}, "relation_type"),
             (anna, {"related_kind": "hansi"}, "related_kind"),
             ("vocabulary/", {}, "type"),
+            ("search/", {}, "q"),
+            ("search/", {"q": ", "}, "q"),
+            ("search/", {"q": "Linz", "type": "hansi"}, "type"),
+            ("list/person/", {"group_by": "gender"}, "group_by"),
+            ("list/person/", {"offset": -1}, "offset"),
+            ("list/person/", {"include": "hansi"}, "include"),
+            (f"{anna}list/", {"relation_type": "hansi"}, "relation_type"),
+            (f"entities/{self.anna.pk}/", {"hansi": 1}, "hansi"),
         ):
             with self.subTest(path=path, params=params):
                 self.assertIn(error, self.get(path, 400, **params))
@@ -310,6 +488,10 @@ class StatsTestCase(TestCase):
             "rankings/placeperson/",
             "entities/999999/relations/",
             f"entities/{10**30}/relations/",
+            "list/hansi/",
+            "entities/999999/",
+            f"entities/{10**30}/",
+            "entities/999999/relations/list/",
         ):
             self.get(path, 404)
 
@@ -319,11 +501,20 @@ class StatsTestCase(TestCase):
     # performance
 
     def test_number_of_queries_does_not_depend_on_results(self):
-        for path in ("rankings/personplace/", f"entities/{self.anna.pk}/relations/"):
+        for path, params in (
+            ("rankings/personplace/", {}),
+            (f"entities/{self.anna.pk}/relations/", {}),
+            (
+                f"entities/{self.anna.pk}/relations/list/",
+                {"related_type": "event", "include": "person"},
+            ),
+            ("list/person/", {"include": "place"}),
+            ("search/", {"q": "Event"}),
+        ):
             numbers = []
             for limit in (1, 100):
                 with CaptureQueriesContext(connection) as queries:
-                    self.get(path, limit=limit)
+                    self.get(path, limit=limit, **params)
                 numbers.append(len(queries))
             self.assertEqual(numbers[0], numbers[1], path)
 
@@ -393,6 +584,10 @@ class StatsTestCase(TestCase):
         self.assertEqual(
             set(schema["paths"]),
             {
+                f"{BASE}search/",
+                f"{BASE}list/{{entity_type}}/",
+                f"{BASE}entities/{{entity_id}}/",
+                f"{BASE}entities/{{entity_id}}/relations/list/",
                 f"{BASE}counts/{{entity_type}}/",
                 f"{BASE}rankings/{{relation}}/",
                 f"{BASE}entities/{{entity_id}}/relations/",

@@ -6,12 +6,24 @@ from apis_core.apis_stats import views
 app_name = "apis_stats"
 
 stats_patterns = [
+    path("search/", views.SearchView.as_view(), name="search"),
+    path("list/<str:entity_type>/", views.ListView.as_view(), name="list"),
     path("counts/<str:entity_type>/", views.CountsView.as_view(), name="counts"),
     path("rankings/<str:relation>/", views.RankingsView.as_view(), name="rankings"),
+    path(
+        "entities/<int:entity_id>/",
+        views.EntityDetailsView.as_view(),
+        name="entity_details",
+    ),
     path(
         "entities/<int:entity_id>/relations/",
         views.EntityRelationsView.as_view(),
         name="entity_relations",
+    ),
+    path(
+        "entities/<int:entity_id>/relations/list/",
+        views.EntityRelationsListView.as_view(),
+        name="entity_relations_list",
     ),
     path("vocabulary/", views.VocabularyView.as_view(), name="vocabulary"),
 ]
@@ -27,9 +39,10 @@ urlpatterns = [
                 "TITLE": "PMB statistics",
                 "DESCRIPTION": (
                     "Read-only statistics about the persons, places, institutions, "
-                    "events and works of the PMB and the relations between them."
+                    "events and works of the PMB and the relations between them, and "
+                    "the entities and relations behind the numbers."
                 ),
-                "VERSION": "1.0.0",
+                "VERSION": "1.1.0",
             },
             authentication_classes=[],
         ),

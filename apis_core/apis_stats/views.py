@@ -69,6 +69,76 @@ class StatsView(APIView):
         return Response(data)
 
 
+ENTITY_ID = OpenApiParameter(
+    "entity_id", int, OpenApiParameter.PATH, description="PMB id of the entity."
+)
+
+
+class EntityStatsView(StatsView):
+    """Answers for the entity whose id is in the path."""
+
+    def answer_entity(self, func, entity_id):
+        if entity_id > serializers.MAX_ID:
+            raise NotFound(f"There is no entity with the id {entity_id}.")
+        return self.answer(func, entity_id)
+
+
+class SearchView(StatsView):
+    params_class = serializers.SearchParams
+
+    @extend_schema(
+        operation_id="search_entities",
+        summary="Find entities and their ids by name",
+        description=(
+            "Entities whose name, first name or alternative names (e.g. birth name, "
+            "pseudonym) contain all words of `q`. Exact matches come first. Several "
+            "entities can have the same name, compare kind and dates."
+        ),
+        parameters=[serializers.SearchParams],
+        responses={200: serializers.SearchSerializer, **ERRORS},
+    )
+    def get(self, request):
+        return self.answer(queries.search)
+
+
+class EntityDetailsView(EntityStatsView):
+    params_class = serializers.NoParams
+
+    @extend_schema(
+        operation_id="get_entity",
+        summary="Look up an entity by its id",
+        description="Name, type, dates, alternative names and uris of one entity.",
+        parameters=[ENTITY_ID],
+        responses={200: serializers.EntityDetailsSerializer, **ERRORS, **NOT_FOUND},
+    )
+    def get(self, request, entity_id):
+        return self.answer_entity(queries.entity_details, entity_id)
+
+
+class ListView(StatsView):
+    params_class = serializers.ListParams
+
+    @extend_schema(
+        operation_id="list_entities",
+        summary="List persons, places, institutions, events or works",
+        description=(
+            "The entities that `counts` counts with the same filters, ordered by start "
+            "date, undated ones last. Example: persons born in Linz (332) in the 19th "
+            "century: `person` with "
+            "`related_to=332&relation_type=88&start_year_from=1801&start_year_to=1900`."
+        ),
+        parameters=[
+            path_choice("entity_type", queries.ENTITIES, "What to list."),
+            serializers.ListParams,
+        ],
+        responses={200: serializers.ListSerializer, **ERRORS, **NOT_FOUND},
+    )
+    def get(self, request, entity_type):
+        if entity_type not in queries.ENTITIES:
+            raise NotFound(f"Possible types are: {', '.join(queries.ENTITIES)}.")
+        return self.answer(queries.list_entities, entity_type)
+
+
 class CountsView(StatsView):
     params_class = serializers.CountsParams
 
@@ -120,7 +190,7 @@ class RankingsView(StatsView):
         return self.answer(queries.rankings, relation)
 
 
-class EntityRelationsView(StatsView):
+class EntityRelationsView(EntityStatsView):
     params_class = serializers.EntityRelationsParams
 
     @extend_schema(
@@ -134,20 +204,38 @@ class EntityRelationsView(StatsView):
             "subtypes: `related_type=event&related_kind=Theateraufführung`."
         ),
         parameters=[
-            OpenApiParameter(
-                "entity_id",
-                int,
-                OpenApiParameter.PATH,
-                description="PMB id of the entity.",
-            ),
+            ENTITY_ID,
             serializers.EntityRelationsParams,
         ],
         responses={200: serializers.EntityRelationsSerializer, **ERRORS, **NOT_FOUND},
     )
     def get(self, request, entity_id):
-        if entity_id > serializers.MAX_ID:
-            raise NotFound(f"There is no entity with the id {entity_id}.")
-        return self.answer(queries.entity_relations, entity_id)
+        return self.answer_entity(queries.entity_relations, entity_id)
+
+
+class EntityRelationsListView(EntityStatsView):
+    params_class = serializers.EntityRelationsListParams
+
+    @extend_schema(
+        operation_id="list_relations_of_entity",
+        summary="List the relations of one entity",
+        description=(
+            "The single relations of an entity with the related entities, ordered by "
+            "the start date of the relation, undated ones last. Example: which films "
+            "did Arthur Schnitzler (2121) see in 1922: `related_type=event"
+            "&related_kind=Filmvorführung&year_from=1922&year_to=1922&include=work`; "
+            "the films are the works in `included`. Events without a work are events "
+            "whose film is not known."
+        ),
+        parameters=[ENTITY_ID, serializers.EntityRelationsListParams],
+        responses={
+            200: serializers.EntityRelationsListSerializer,
+            **ERRORS,
+            **NOT_FOUND,
+        },
+    )
+    def get(self, request, entity_id):
+        return self.answer_entity(queries.list_entity_relations, entity_id)
 
 
 class VocabularyView(StatsView):

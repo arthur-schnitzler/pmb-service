@@ -110,7 +110,8 @@ CACHES = {
     "stats": {
         "BACKEND": "django.core.cache.backends.locmem.LocMemCache",
         "LOCATION": "stats",
-        "OPTIONS": {"MAX_ENTRIES": 500},
+        # lists can be some 100 KB
+        "OPTIONS": {"MAX_ENTRIES": 200},
     },
 }
 

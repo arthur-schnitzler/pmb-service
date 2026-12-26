@@ -1,18 +1,31 @@
-"""Aggregations for the stats endpoints.
+"""Queries of the stats endpoints: aggregations, lookups and lists.
 
-Everything is aggregated in SQL on the live relation tables, whose foreign keys
-are indexed. Labels are looked up afterwards and only for the returned rows.
+Everything is filtered and aggregated in SQL on the live relation tables, whose
+foreign keys are indexed. Labels are looked up afterwards and only for the
+returned rows.
 """
 
+import re
 from collections import defaultdict
 
 from django.conf import settings
 from django.db import connection
-from django.db.models import Case, Count, F, IntegerField, Q, Value, When
-from django.db.models.functions import Extract, NullIf
+from django.db.models import (
+    Case,
+    CharField,
+    Count,
+    F,
+    IntegerField,
+    Q,
+    Value,
+    When,
+    Window,
+)
+from django.db.models.functions import Concat, Extract, NullIf, RowNumber
 from rest_framework.exceptions import NotFound, ValidationError
 
 from apis_core.apis_entities.models import Event, Institution, Person, Place, Work
+from apis_core.apis_labels.models import Label
 from apis_core.apis_relations.models import AbstractRelation, PlacePlace
 from apis_core.apis_vocabularies.models import ProfessionType
 
@@ -25,7 +38,12 @@ ENTITIES = {
 }
 RELATIONS = {x.__name__.lower(): x for x in AbstractRelation.get_all_relation_classes()}
 UNKNOWN = "unknown"
+DATE_FIELDS = ("start_date", "start_date_written", "end_date", "end_date_written")
 DATE_PARTS = {"year": 1, "decade": 10, "century": 1}
+# labels which are no names of the entity
+NO_NAME_LABELS = ["Werk_Bibliografische-Angabe", "Werk_Link"]
+# related entities per listed entity
+MAX_INCLUDED = 10
 
 
 def kind_model(entity_type):
@@ -57,6 +75,15 @@ def sides(relation_class):
             relation_class.get_related_entity_field_nameb(),
             relation_class.get_related_entity_classb().__name__.lower(),
         ),
+    )
+
+
+def relation_between(*entity_types):
+    """The relation class of two entity types, in whichever order."""
+    return next(
+        x
+        for x in RELATIONS.values()
+        if sorted(name for _, name in sides(x)) == sorted(entity_types)
     )
 
 
@@ -130,18 +157,42 @@ def entity_url(pk):
 
 
 def describe_entity(entity_type, obj):
+    kind = getattr(obj, "kind", None)
     return {
         "id": obj.pk,
         "type": entity_type,
         "label": str(obj),
         "url": entity_url(obj.pk),
+        "kind": kind.name if kind else None,
+        **describe_dates(obj),
+    }
+
+
+def describe_dates(obj):
+    return {field: getattr(obj, field) for field in DATE_FIELDS}
+
+
+def with_kind(entity_type):
+    qs = ENTITIES[entity_type].objects.order_by()
+    return qs if entity_type == "person" else qs.select_related("kind")
+
+
+def describe_entities(keys):
+    """{(entity type, id): description}, one query per entity type"""
+    pks = defaultdict(set)
+    for entity_type, pk in keys:
+        pks[entity_type].add(pk)
+    return {
+        (entity_type, pk): describe_entity(entity_type, obj)
+        for entity_type in pks
+        for pk, obj in with_kind(entity_type).in_bulk(pks[entity_type]).items()
     }
 
 
 def get_entity(pk):
     """(entity type, entity); (None, None) if there is no such entity"""
-    for name, model in ENTITIES.items():
-        obj = model.objects.filter(pk=pk).first()
+    for name in ENTITIES:
+        obj = with_kind(name).filter(pk=pk).first()
         if obj:
             return name, obj
     return None, None
@@ -190,11 +241,7 @@ def _related_filter(entity_type, params, applied):
     related_type, related = get_entity(params["related_to"])
     if related is None:
         raise ValidationError({"related_to": "There is no entity with this id."})
-    relation_class = next(
-        x
-        for x in RELATIONS.values()
-        if sorted(name for _, name in sides(x)) == sorted((entity_type, related_type))
-    )
+    relation_class = relation_between(entity_type, related_type)
     applied["related_to"] = describe_entity(related_type, related)
     applied["relation"] = relation_class.__name__.lower()
     pks = [related.pk]
@@ -227,10 +274,9 @@ def _related_filter(entity_type, params, applied):
     return q
 
 
-def counts(entity_type, params):
-    model = ENTITIES[entity_type]
-    qs = model.objects.order_by()
-    applied = {}
+def _filter_entities(entity_type, params, applied):
+    """All filters except those by date, see :func:`_date_filters`."""
+    qs = with_kind(entity_type)
 
     for param in ("gender", "profession"):
         if param in params and entity_type != "person":
@@ -262,7 +308,11 @@ def counts(entity_type, params):
                 raise ValidationError(
                     {param: "Only possible together with related_to."}
                 )
+    return qs
 
+
+def _date_filters(params, applied):
+    """(entities within the years, entities without a date that is needed)"""
     in_range, undated = Q(), Q()
     for prefix in ("start", "end"):
         year_from = params.get(f"{prefix}_year_from")
@@ -270,33 +320,42 @@ def counts(entity_type, params):
         if year_from or year_to:
             in_range &= date_range(f"{prefix}_date", year_from, year_to)
             undated |= Q(**{f"{prefix}_date__isnull": True})
+    applied.update({x: params[x] for x in params if "_year_" in x})
+    return in_range, undated
+
+
+def counts(entity_type, params):
+    applied = {}
+    qs = _filter_entities(entity_type, params, applied)
+    in_range, undated = _date_filters(params, applied)
 
     group_by = params.get("group_by")
     prefix, _, part = (group_by or "").partition("_")
     if part in DATE_PARTS:
         undated |= Q(**{f"{prefix}_date__isnull": True})
 
-    aggregates = {"total": Count("pk", filter=in_range) if in_range else Count("pk")}
-    if undated:
-        aggregates["undated"] = Count("pk", filter=undated)
-    numbers = qs.aggregate(**aggregates)
+    numbers = _totals(qs, in_range, undated)
     result = {
         "entity_type": entity_type,
         "filters": applied,
-        "total": numbers["total"],
-        "undated": numbers.get("undated"),
+        **numbers,
         "group_by": group_by,
         "truncated": False,
         "results": [],
     }
-    for param in params:
-        if "_year_" in param:
-            applied[param] = params[param]
     if group_by:
         rows = _count_groups(entity_type, qs.filter(in_range), params)
         result["truncated"] = len(rows) > params["limit"]
         result["results"] = rows[: params["limit"]]
     return result
+
+
+def _totals(qs, in_range, undated):
+    """``undated`` is None if no date is needed."""
+    aggregates = {"total": Count("pk", filter=in_range) if in_range else Count("pk")}
+    if undated:
+        aggregates["undated"] = Count("pk", filter=undated)
+    return {"undated": None, **qs.aggregate(**aggregates)}
 
 
 def _count_groups(entity_type, qs, params):
@@ -389,7 +448,7 @@ def rankings(relation, params):
         .order_by("-partners", "-relations", ranked_field)
         .values_list(ranked_field, "partners", "relations")[: limit + 1]
     )
-    entities = ENTITIES[ranked_type].objects.in_bulk([row[0] for row in rows[:limit]])
+    entities = describe_entities((ranked_type, row[0]) for row in rows[:limit])
     return {
         "relation": relation,
         "ranked_type": ranked_type,
@@ -399,7 +458,7 @@ def rankings(relation, params):
         "truncated": len(rows) > limit,
         "results": [
             {
-                "entity": describe_entity(ranked_type, entities[pk]),
+                "entity": entities[ranked_type, pk],
                 "partners": partners,
                 "relations": relations,
             }
@@ -425,10 +484,12 @@ def entity_relations(pk, params):
         raise NotFound(f"There is no entity with the id {pk}.")
     applied = {}
     querysets = _querysets_of_entity(entity_type, pk, params, applied)
+    undated = _count_undated(querysets, params)
 
     group_by, limit = params["group_by"], params["limit"]
     total, entities, results = 0, 0, []
-    for relation_class, related_type, qs in querysets:
+    for relation_class, related_type, unfiltered in querysets:
+        qs = _filter_relation_years(unfiltered, params, applied)
         numbers = qs.aggregate(
             relations=Count("pk"), entities=Count("other", distinct=True)
         )
@@ -456,15 +517,148 @@ def entity_relations(pk, params):
         "filters": applied,
         "total": total,
         "entities": entities,
+        "undated": undated,
         "group_by": group_by,
         "truncated": len(results) > limit,
         "results": results[:limit],
     }
 
 
+def _count_undated(querysets, params):
+    """Relations that are left out by a filter by year because of no date."""
+    if "year_from" not in params and "year_to" not in params:
+        return None
+    return sum(qs.filter(start_date__isnull=True).count() for _, _, qs in querysets)
+
+
+def list_entity_relations(pk, params):
+    entity_type, entity = get_entity(pk)
+    if entity is None:
+        raise NotFound(f"There is no entity with the id {pk}.")
+    applied = {}
+    querysets = _querysets_of_entity(entity_type, pk, params, applied)
+    undated = _count_undated(querysets, params)
+    fields = ["relation", "related_type", "relation_pk", "relation_type_id"]
+    fields += ["reverse", "other", *DATE_FIELDS]
+    selected = [
+        _filter_relation_years(qs, params, applied)
+        .annotate(
+            relation=Value(relation_class.__name__.lower(), output_field=CharField()),
+            related_type=Value(related_type, output_field=CharField()),
+            relation_pk=F("pk"),
+        )
+        .values(*fields)
+        for relation_class, related_type, qs in querysets
+    ]
+    total, rows = _union_page(selected, ["start_date", "relation_pk"], params)
+
+    entities = describe_entities((x["related_type"], x["other"]) for x in rows)
+    included = _included(entities, params)
+    type_names = {}
+    for relation in {x["relation"] for x in rows}:
+        pks = {x["relation_type_id"] for x in rows if x["relation"] == relation}
+        type_names[relation] = _relation_type_names(RELATIONS[relation], pks)
+    return {
+        "entity": describe_entity(entity_type, entity),
+        "filters": applied,
+        "total": total,
+        "undated": undated,
+        "offset": params["offset"],
+        "truncated": params["offset"] + len(rows) < total,
+        "results": [
+            {
+                "id": x["relation_pk"],
+                "relation": x["relation"],
+                "relation_type": {
+                    "id": x["relation_type_id"],
+                    "name": type_names[x["relation"]][x["relation_type_id"]][
+                        x["reverse"]
+                    ],
+                },
+                **{field: x[field] for field in DATE_FIELDS},
+                "entity": entities[x["related_type"], x["other"]],
+                "included": included.get((x["related_type"], x["other"])),
+            }
+            for x in rows
+        ],
+    }
+
+
+def _union_page(querysets, order_by, params):
+    """(number of all rows, rows of the page) of several querysets"""
+    if not querysets:
+        return 0, []
+    total = sum(qs.count() for qs in querysets)
+    offset = params["offset"]
+    if offset >= total:
+        return total, []
+    rows = querysets[0].union(*querysets[1:], all=True).order_by(*order_by)
+    return total, list(rows[offset : offset + params["limit"]])
+
+
+def _relation_type_names(relation_class, pks):
+    """{id: (name, name read from the target)}"""
+    return {
+        pk: (name, name_reverse or name)
+        for pk, name, name_reverse in relation_type_model(relation_class)
+        .objects.filter(pk__in=pks)
+        .order_by()
+        .values_list("pk", "name", "name_reverse")
+    }
+
+
+def _included(keys, params):
+    """{(entity type, id): entities of the type ``include`` related to it}, at
+    most ``MAX_INCLUDED`` for each entity and side of the relation."""
+    include = params.get("include")
+    if not include:
+        return {}
+    pks = defaultdict(list)
+    for entity_type, pk in keys:
+        pks[entity_type].append(pk)
+    found = []
+    result = {
+        (entity_type, pk): {"total": 0, "results": []}
+        for entity_type, x in pks.items()
+        for pk in x
+    }
+    for entity_type, own_pks in pks.items():
+        relation_class = relation_between(entity_type, include)
+        for reverse, (own, other) in enumerate(
+            (sides(relation_class), sides(relation_class)[::-1])
+        ):
+            if (own[1], other[1]) != (entity_type, include):
+                continue
+            partition = {"partition_by": [F(own[0])]}
+            rows = list(
+                relation_class.objects.order_by()
+                .filter(**{f"{own[0]}__in": own_pks})
+                .annotate(
+                    number=Window(RowNumber(), order_by=F("pk").asc(), **partition),
+                    total=Window(Count("pk"), **partition),
+                )
+                .filter(number__lte=MAX_INCLUDED)
+                .order_by(own[0], "number")
+                .values_list(own[0], other[0], "relation_type_id", "number", "total")
+            )
+            names = _relation_type_names(relation_class, {row[2] for row in rows})
+            for own_pk, other_pk, type_pk, number, total in rows:
+                key = (entity_type, own_pk)
+                if number == 1:
+                    result[key]["total"] += total
+                relation_type = {"id": type_pk, "name": names[type_pk][reverse]}
+                found.append((key, relation_type, (include, other_pk)))
+    entities = describe_entities(x[2] for x in found)
+    for key, relation_type, other_key in found:
+        result[key]["results"].append(
+            {"relation_type": relation_type, "entity": entities[other_key]}
+        )
+    return result
+
+
 def _querysets_of_entity(entity_type, pk, params, applied):
-    """[(relation class, type of the other entity, relations of the entity)];
-    the relations are annotated with ``other``, ``other_kind`` and ``reverse``
+    """[(relation class, type of the other entity, relations of the entity)], not
+    yet filtered by year; the relations are annotated with ``other``, ``other_kind`` and ``reverse``
     (True if the entity is the target)."""
     selected = []
     # a type can be the name of types in several vocabularies
@@ -527,9 +721,7 @@ def _querysets_of_entity(entity_type, pk, params, applied):
             qs = qs.filter(relation_type__in=list(filters["relation_type"]))
         if "related_kind" in filters:
             qs = qs.filter(other_kind__in=list(filters["related_kind"]))
-        selected.append(
-            (relation_class, related_type, _filter_relation_years(qs, params, applied))
-        )
+        selected.append((relation_class, related_type, qs))
     for param, types in found.items():
         if param not in params:
             continue
@@ -594,6 +786,136 @@ def _group_relations(relation_class, related_type, qs, group_by, limit):
         }
         for value, relations, entities in rows
     ]
+
+
+# --- lookup and lists --------------------------------------------------------
+
+
+def search(params):
+    """Entities whose names contain all words of ``q``: best matches first."""
+    words = [x for x in re.split(r"[\s,;]+", params["q"]) if x]
+    if not words:
+        raise ValidationError({"q": "Must contain at least one word."})
+    # looked up only once, not for each entity type
+    named = {
+        word: set(
+            _names().filter(label__icontains=word).values_list("temp_entity", flat=True)
+        )
+        for word in words
+    }
+    exactly_named = set(
+        _names().filter(label__iexact=params["q"]).values_list("temp_entity", flat=True)
+    )
+    selected = []
+    for entity_type, model in ENTITIES.items():
+        if params.get("type", entity_type) != entity_type:
+            continue
+        person = entity_type == "person"
+        qs = model.objects.order_by()
+        for word in words:
+            q = Q(name__icontains=word) | Q(pk__in=named[word])
+            if person:
+                q |= Q(first_name__icontains=word)
+            qs = qs.filter(q)
+        exact, start = Q(name__iexact=params["q"]), Q(name__istartswith=params["q"])
+        if person:
+            qs = qs.annotate(
+                forward=Concat("first_name", Value(" "), "name"),
+                backward=Concat("name", Value(", "), "first_name"),
+            )
+            for name in ("forward", "backward"):
+                exact |= Q(**{f"{name}__iexact": params["q"]})
+                start |= Q(**{f"{name}__istartswith": params["q"]})
+        selected.append(
+            qs.annotate(
+                entity_type=Value(entity_type, output_field=CharField()),
+                entity_pk=F("pk"),
+                match=Case(
+                    When(exact, then=Value(0)),
+                    When(pk__in=exactly_named, then=Value(1)),
+                    When(start, then=Value(2)),
+                    default=Value(3),
+                    output_field=IntegerField(),
+                ),
+            ).values("entity_type", "entity_pk", "match")
+        )
+    total, rows = _union_page(selected, ["match", "entity_pk"], params)
+    keys = [(x["entity_type"], x["entity_pk"]) for x in rows]
+    entities = describe_entities(keys)
+    names = defaultdict(list)
+    for pk, label in (
+        _names()
+        .filter(temp_entity__in=[pk for _, pk in keys])
+        .order_by("pk")
+        .values_list("temp_entity", "label")
+    ):
+        if label and label not in names[pk]:
+            names[pk].append(label)
+    return {
+        "total": total,
+        "offset": params["offset"],
+        "truncated": params["offset"] + len(rows) < total,
+        "results": [
+            {**entities[key], "alternative_names": names[key[1]]} for key in keys
+        ],
+    }
+
+
+def _names():
+    return Label.objects.exclude(label_type__name__in=NO_NAME_LABELS).order_by()
+
+
+def entity_details(pk, params):
+    entity_type, entity = get_entity(pk)
+    if entity is None:
+        raise NotFound(f"There is no entity with the id {pk}.")
+    is_person = entity_type == "person"
+    return {
+        **describe_entity(entity_type, entity),
+        "gender": (entity.gender or None) if is_person else None,
+        "professions": (
+            list(entity.profession.order_by("name").values("id", "name"))
+            if is_person
+            else []
+        ),
+        "lat": getattr(entity, "lat", None),
+        "lng": getattr(entity, "lng", None),
+        "alternative_names": [
+            {"name": name, "type": label_type}
+            for name, label_type in _names()
+            .filter(temp_entity=pk)
+            .exclude(label="")
+            .order_by("pk")
+            .values_list("label", "label_type__name")
+        ],
+        "same_as": [x.uri for x in entity.get_sorted_uris() if x.uri],
+    }
+
+
+def list_entities(entity_type, params):
+    applied = {}
+    qs = _filter_entities(entity_type, params, applied)
+    in_range, undated = _date_filters(params, applied)
+    numbers = _totals(qs, in_range, undated)
+    offset = params["offset"]
+    # undated entities are last
+    page = qs.filter(in_range).order_by("start_date", "pk")
+    entities = list(page[offset : offset + params["limit"]])
+    included = _included([(entity_type, x.pk) for x in entities], params)
+    return {
+        "entity_type": entity_type,
+        "filters": applied,
+        **numbers,
+        "offset": offset,
+        "truncated": offset + len(entities) < numbers["total"],
+        "results": [
+            {
+                **describe_entity(entity_type, x),
+                "included": included.get((entity_type, x.pk)),
+            }
+            for x in entities
+        ],
+    }
 
 
 # --- vocabulary --------------------------------------------------------------
